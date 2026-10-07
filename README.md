@@ -2,7 +2,7 @@
 
 ![Operatium Overview](https://img.shields.io/badge/Status-Active-brightgreen.svg)
 ![Python 3.10+](https://img.shields.io/badge/python-3.10+-blue.svg)
-![React](https://img.shields.io/badge/React-18-blue.svg)
+![React](https://img.shields.io/badge/React-19-blue.svg)
 ![Ollama](https://img.shields.io/badge/Ollama-Local_Inference-orange.svg)
 
 ![Operatium Boardroom](screenshot.png)
@@ -10,6 +10,14 @@
 Operatium is a local-first, AI-driven business simulation framework. It leverages multiple autonomous AI agents—acting as a CEO, CTO, Product Manager, Growth Lead, and Risk Advisor—to debate, analyze, and validate complex startup ideas and business strategies in real-time.
 
 By running locally via Ollama, Operatium ensures that your proprietary business data remains completely private. It utilizes a highly capable Retrieval-Augmented Generation (RAG) system to ground the AI's logic in real-world startup frameworks and market research.
+
+## Documentation
+
+- [Architecture](docs/ARCHITECTURE.md): components, meeting flow and LLM routing
+- [API reference](docs/API.md): every REST and WebSocket endpoint
+- [Contributing](CONTRIBUTING.md): dev setup, tests and conventions
+
+The boardroom "office" is a 2D animated SVG; the app does not include a 3D scene.
 
 ## Data Privacy & Absolute Security
 
@@ -222,7 +230,8 @@ Visit the local URL provided by Vite (usually http://localhost:5173) in your bro
 ---
 
 ## Contributing
-Contributions, issue reports, and feature requests are welcome. 
+Contributions, issue reports, and feature requests are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) for setup and test instructions.
+
 1. Fork the Project
 2. Create your Feature Branch (git checkout -b feature/Optimization)
 3. Commit your Changes (git commit -m 'Implement Model Optimization')
