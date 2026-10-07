@@ -17,3 +17,11 @@ asyncio
 python-multipart
 pypdf
 duckduckgo-search
+redis
+structlog
+slowapi
+arq
+requests
+beautifulsoup4
+langchain-ollama
+langchain-text-splitters
