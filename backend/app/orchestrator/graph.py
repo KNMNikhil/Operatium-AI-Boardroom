@@ -22,6 +22,7 @@ from app.orchestrator.state import (
     STAGE_ANALYSIS, STAGE_DEBATE, STAGE_DECISION, STAGE_REPORT, STAGE_COMPLETE,
 )
 from app.agents import get_executives
+from app.orchestrator.report_parser import parse_validation_and_dashboard
 from app.db.supabase_client import get_supabase
 from app.config import OPENROUTER_API_KEY
 
@@ -300,28 +301,7 @@ CRITICAL: You are writing this for a non-technical audience. Use simple, everyda
             print(f"[DB] Failed to save decision message: {e}")
 
         # ── Parse structured output ────────────────────────────────────────────
-        validation_score = 0
-        dashboard = {
-            "Market Potential": 0,
-            "Technical Feasibility": 0,
-            "Revenue Potential": 0,
-            "Execution Difficulty": 0,
-            "Investor Readiness": 0,
-        }
-
-        for line in decision_text.split("\n"):
-            line_upper = line.upper()
-            if "VALIDATION SCORE" in line_upper:
-                nums = re.findall(r'\d+', line)
-                if nums:
-                    validation_score = min(int(nums[0]), 100)
-            for key in dashboard:
-                if key.upper() in line_upper:
-                    # Find all numbers appearing after the key in the line
-                    idx = line_upper.find(key.upper())
-                    nums = re.findall(r'\d+', line[idx:])
-                    if nums:
-                        dashboard[key] = min(int(nums[0]), 10)
+        validation_score, dashboard = parse_validation_and_dashboard(decision_text)
 
         def extract_list(header: str) -> list[str]:
             items = []
@@ -751,27 +731,7 @@ A: [Answer]
             decision_text += chunk.content
 
     # Parse structured output
-    validation_score = 0
-    dashboard = {
-        "Market Potential": 0,
-        "Technical Feasibility": 0,
-        "Revenue Potential": 0,
-        "Execution Difficulty": 0,
-        "Investor Readiness": 0,
-    }
-
-    for line in decision_text.split("\n"):
-        line_upper = line.upper()
-        if "VALIDATION SCORE" in line_upper:
-            nums = re.findall(r'\d+', line)
-            if nums:
-                validation_score = min(int(nums[0]), 100)
-        for key in dashboard:
-            if key.upper() in line_upper:
-                idx = line_upper.find(key.upper())
-                nums = re.findall(r'\d+', line[idx:])
-                if nums:
-                    dashboard[key] = min(int(nums[0]), 10)
+    validation_score, dashboard = parse_validation_and_dashboard(decision_text)
 
     def extract_list(header: str) -> list[str]:
         items = []

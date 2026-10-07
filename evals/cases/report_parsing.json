@@ -1,0 +1,32 @@
+[
+  {
+    "name": "well-formed report",
+    "text": "**VALIDATION SCORE**: 72\n\n**DASHBOARD METRICS**:\n- Market Potential: 8\n- Technical Feasibility: 6\n- Revenue Potential: 7\n- Execution Difficulty: 5\n- Investor Readiness: 4\n",
+    "expected_score": 72,
+    "expected_dashboard": {"Market Potential": 8, "Technical Feasibility": 6, "Revenue Potential": 7, "Execution Difficulty": 5, "Investor Readiness": 4}
+  },
+  {
+    "name": "model emits out-of-range numbers",
+    "text": "**VALIDATION SCORE**: 250\n- Market Potential: 99\n",
+    "expected_score": 100,
+    "expected_dashboard": {"Market Potential": 10, "Technical Feasibility": 0, "Revenue Potential": 0, "Execution Difficulty": 0, "Investor Readiness": 0}
+  },
+  {
+    "name": "score written as fraction",
+    "text": "**VALIDATION SCORE**: 64/100\n",
+    "expected_score": 64,
+    "expected_dashboard": {"Market Potential": 0, "Technical Feasibility": 0, "Revenue Potential": 0, "Execution Difficulty": 0, "Investor Readiness": 0}
+  },
+  {
+    "name": "model ignores the format",
+    "text": "I think this is a great idea, good luck!",
+    "expected_score": 0,
+    "expected_dashboard": {"Market Potential": 0, "Technical Feasibility": 0, "Revenue Potential": 0, "Execution Difficulty": 0, "Investor Readiness": 0}
+  },
+  {
+    "name": "lowercase labels",
+    "text": "validation score: 55\nmarket potential: 3",
+    "expected_score": 55,
+    "expected_dashboard": {"Market Potential": 3, "Technical Feasibility": 0, "Revenue Potential": 0, "Execution Difficulty": 0, "Investor Readiness": 0}
+  }
+]
