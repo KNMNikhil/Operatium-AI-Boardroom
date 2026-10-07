@@ -1,0 +1,6 @@
+[
+  {"meeting_type": "full_board", "expect_shark_tank": false, "expect_investor_lens": false},
+  {"meeting_type": "shark_tank", "expect_shark_tank": true, "expect_investor_lens": false},
+  {"meeting_type": "investor_lens", "expect_shark_tank": false, "expect_investor_lens": true},
+  {"meeting_type": "shark_tank_investor_lens", "expect_shark_tank": true, "expect_investor_lens": true}
+]
