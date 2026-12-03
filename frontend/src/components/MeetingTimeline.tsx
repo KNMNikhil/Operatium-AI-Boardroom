@@ -1,150 +1,108 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { useMeetingStore } from '../store/useMeetingStore';
+import { useEffect, useRef, useState } from 'react';
+import { SYSTEM, useMeetingStore, type TimelineEntry } from '../store/useMeetingStore';
 import { QAModal } from './QAModal';
 
-function formatTime(ms: number) {
-  const totalSeconds = Math.floor(ms / 1000);
-  const minutes = Math.floor(totalSeconds / 60);
-  const seconds = totalSeconds % 60;
-  return `${minutes.toString().padStart(2, '0')}:${seconds.toString().padStart(2, '0')}`;
+const formatTime = (ms: number) => {
+  const seconds = Math.max(0, Math.floor(ms / 1000));
+  const parts = [Math.floor(seconds / 60), seconds % 60];
+  return parts.map((part) => String(part).padStart(2, '0')).join(':');
+};
+
+function MeetingClock() {
+  const startedAt = useMeetingStore((state) => state.startedAt);
+  const endedAt = useMeetingStore((state) => state.endedAt);
+  const [now, setNow] = useState(() => Date.now());
+
+  useEffect(() => {
+    if (endedAt) return;
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [endedAt]);
+
+  if (!startedAt) return null;
+  return (
+    <div className="rounded-full border-2 border-black bg-white px-3 text-lg font-bold">
+      {formatTime((endedAt ?? now) - startedAt)}
+    </div>
+  );
+}
+
+function Entry({ entry, onOpen }: { entry: TimelineEntry; onOpen: (answer: string) => void }) {
+  if (entry.role === SYSTEM) {
+    return <div className="my-4 border-y-2 border-black/20 py-2 text-center font-bold text-black/60 italic">{entry.text}</div>;
+  }
+  const isAnswer = entry.role === 'CEO' && entry.stage === 'followup';
+  return (
+    <div className="border-l-2 border-black py-1 pl-3 break-words">
+      {entry.role && <span className="mr-2 font-bold">{entry.role}:</span>}
+      {isAnswer ? (
+        <div className="mt-2">
+          <span className="mb-2 block font-bold text-black/80">I've gathered the team's thoughts.</span>
+          <button onClick={() => onOpen(entry.text)} className="btn bg-white text-base">
+            View Detailed Answer
+          </button>
+        </div>
+      ) : (
+        <span className="text-black/80">{entry.text}</span>
+      )}
+    </div>
+  );
 }
 
 export function MeetingTimeline() {
-  const { currentSpeaker, decisions, timeline, liveMessages, meetingStartTime, meetingEndTime, isMeetingActive, qaState } = useMeetingStore();
-  const scrollContainerRef = useRef<HTMLDivElement>(null);
-  const [elapsed, setElapsed] = useState(0);
-  const [showScrollArrow, setShowScrollArrow] = useState(false);
-  const [qaModalContent, setQaModalContent] = useState<string | null>(null);
+  const timeline = useMeetingStore((state) => state.timeline);
+  const live = useMeetingStore((state) => state.live);
+  const scroller = useRef<HTMLDivElement>(null);
+  const [isScrolledUp, setScrolledUp] = useState(false);
+  const [answer, setAnswer] = useState('');
+
+  const scrollToBottom = () => scroller.current?.scrollTo({ top: scroller.current.scrollHeight, behavior: 'smooth' });
 
   useEffect(() => {
-    let interval: any;
-    if (meetingStartTime && isMeetingActive) {
-      interval = setInterval(() => {
-        setElapsed(Date.now() - meetingStartTime);
-      }, 1000);
-    } else if (meetingStartTime && meetingEndTime) {
-      setElapsed(meetingEndTime - meetingStartTime);
-    }
-    return () => clearInterval(interval);
-  }, [meetingStartTime, meetingEndTime, isMeetingActive]);
-
-  useEffect(() => {
-    if (scrollContainerRef.current) {
-      scrollContainerRef.current.scrollTop = scrollContainerRef.current.scrollHeight;
-    }
-  }, [timeline, currentSpeaker]);
+    if (scroller.current) scroller.current.scrollTop = scroller.current.scrollHeight;
+  }, [timeline]);
 
   const handleScroll = () => {
-    if (scrollContainerRef.current) {
-      const { scrollTop, scrollHeight, clientHeight } = scrollContainerRef.current;
-      const isNearBottom = scrollHeight - scrollTop - clientHeight < 50;
-      setShowScrollArrow(!isNearBottom);
-    }
-  };
-
-  const scrollToBottom = () => {
-    if (scrollContainerRef.current) {
-      scrollContainerRef.current.scrollTo({
-        top: scrollContainerRef.current.scrollHeight,
-        behavior: 'smooth'
-      });
-    }
+    const box = scroller.current;
+    if (box) setScrolledUp(box.scrollHeight - box.scrollTop - box.clientHeight > 50);
   };
 
   return (
-    <div className="absolute right-6 top-24 bottom-24 w-80 bg-[#FFF4E9] border-2 border-black rounded-lg p-4 flex flex-col pointer-events-auto shadow-[4px_4px_0_rgba(0,0,0,1)] font-['Caveat'] rotate-[1deg]">
-      <div className="flex flex-col items-start gap-4 mb-4 border-b-2 border-black border-solid pb-4 relative">
-        <div className="w-full flex justify-between items-center">
-            <h2 className="text-2xl font-bold text-black tracking-wider">Timeline</h2>
-            {meetingStartTime && (
-                <div className="text-xl font-bold text-black border-2 border-black px-2 rounded-full bg-white">
-                    ⏱ {formatTime(elapsed)}
-                </div>
-            )}
+    <aside className="absolute top-36 right-6 bottom-36 z-10 hidden w-80 rotate-1 flex-col rounded-lg border-2 border-black bg-paper p-4 shadow-sketch md:flex">
+      <div className="mb-4 border-b-2 border-black pb-3">
+        <div className="flex items-center justify-between">
+          <h2 className="text-2xl font-bold">Timeline</h2>
+          <MeetingClock />
         </div>
-        {currentSpeaker && (
-          <div className="self-end px-2 py-1 rounded border-2 border-black text-lg font-bold text-black bg-[#FFF4E9] transform rotate-[-2deg] z-10 whitespace-nowrap overflow-hidden text-ellipsis max-w-full flex items-center">
-            {currentSpeaker} Speaking<span className="animate-pulse ml-1 tracking-widest">...</span>
+        {live && (
+          <div className="mt-3 ml-auto w-fit max-w-full -rotate-2 truncate rounded border-2 border-black px-2 py-1 font-bold">
+            {live.executive} speaking<span className="ml-1 animate-pulse">...</span>
           </div>
         )}
       </div>
 
-      <div ref={scrollContainerRef} onScroll={handleScroll} className="flex-1 overflow-y-auto space-y-4 pr-2 scroll-smooth relative">
-
-        {timeline.map((event) => (
-          <div key={event.id} className="text-xl border-l-2 border-black pl-3 py-1">
-            {event.role && event.role !== 'SYSTEM_EVENT' ? (
-                <span className="font-bold text-black mr-2">{event.role}:</span>
-            ) : null}
-            {event.role === 'SYSTEM_EVENT' ? (
-                <div className="text-center font-bold text-black/60 italic border-y-2 border-solid border-black/20 py-2 my-4">
-                    {event.text}
-                </div>
-            ) : event.role === 'CEO' && event.stage === 'followup' ? (
-                <div className="mt-2">
-                  <span className="text-black/80 block mb-2 font-bold text-lg">I've gathered the team's thoughts.</span>
-                  <button 
-                    onClick={() => setQaModalContent(event.text)}
-                    className="px-4 py-2 border-2 border-black bg-white rounded-lg shadow-[2px_2px_0_rgba(0,0,0,1)] hover:bg-[#FFF4E9] transition-colors flex items-center gap-2 font-bold"
-                  >
-                    <span>📊</span> View Detailed Answer
-                  </button>
-                </div>
-            ) : (
-                <span className="text-black/80">{event.text}</span>
-            )}
-          </div>
+      <div ref={scroller} onScroll={handleScroll} className="flex-1 space-y-4 overflow-y-auto pr-2 text-lg">
+        {timeline.map((entry) => (
+          <Entry key={entry.id} entry={entry} onOpen={setAnswer} />
         ))}
-        {liveMessages.map((msg, idx) => {
-          if (msg.executive === 'CEO' && msg.stage === 'followup') {
-            return (
-              <div key={`live-${idx}`} className="text-xl border-l-2 border-black pl-3 py-1 bg-white/50">
-                <span className="font-bold text-black mr-2">{msg.executive}:</span>
-                <span className="text-black/60 italic">Preparing highly detailed response...</span>
-                <span className="inline-block w-2 h-4 bg-black/40 ml-1 animate-pulse"></span>
-              </div>
-            );
-          }
-          return (
-            <div key={`live-${idx}`} className="text-xl border-l-2 border-black pl-3 py-1 bg-white/50">
-              <span className="font-bold text-black mr-2">{msg.executive}:</span>
-              <span className="text-black/80">{msg.content}</span>
-              <span className="inline-block w-2 h-4 bg-black/40 ml-1 animate-pulse"></span>
-            </div>
-          );
-        })}
+        {live && (
+          <div className="border-l-2 border-black bg-white/50 py-1 pl-3 break-words">
+            <span className="mr-2 font-bold">{live.executive}:</span>
+            <span className="text-black/80">
+              {live.executive === 'CEO' && live.stage === 'followup' ? 'Preparing a detailed answer...' : live.content}
+            </span>
+            <span className="ml-1 inline-block h-4 w-2 animate-pulse bg-black/40" />
+          </div>
+        )}
       </div>
 
-      {showScrollArrow && (
-        <button
-          onClick={scrollToBottom}
-          className="absolute bottom-28 left-1/2 -translate-x-1/2 w-10 h-10 bg-[#FFF4E9] border-2 border-black rounded-full flex items-center justify-center shadow-[2px_2px_0_rgba(0,0,0,1)] transition-all z-20 pointer-events-auto hover:translate-y-1 hover:shadow-[0px_0px_0_rgba(0,0,0,1)]"
-        >
-          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="black" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-            <path d="M12 5v14M19 12l-7 7-7-7"/>
-          </svg>
+      {isScrolledUp && (
+        <button onClick={scrollToBottom} aria-label="Scroll to latest" className="btn absolute bottom-4 left-1/2 -translate-x-1/2 rounded-full px-3 py-1">
+          ↓
         </button>
       )}
 
-      {decisions.length > 0 && (
-        <div className="mt-4 pt-4 border-t-2 border-black border-solid">
-          <h3 className="text-xl font-bold text-black mb-2 underline decoration-wavy">Key Decisions</h3>
-          <ul className="space-y-1">
-            {decisions.map((decision, idx) => (
-              <li key={idx} className="text-xl text-black flex items-center gap-2">
-                <span className="text-black font-bold">✓</span> {decision}
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
-
-      {/* The QA Answer Modal */}
-      <QAModal 
-        isOpen={!!qaModalContent} 
-        onClose={() => setQaModalContent(null)} 
-        content={qaModalContent || ''} 
-      />
-    </div>
+      <QAModal content={answer} onClose={() => setAnswer('')} />
+    </aside>
   );
 }

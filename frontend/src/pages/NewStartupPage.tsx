@@ -1,419 +1,281 @@
-import React, { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { motion, AnimatePresence } from 'framer-motion';
+import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
+import { motion } from 'framer-motion';
+import { Link, useNavigate } from 'react-router-dom';
+import { ModeToggle } from '../components/ModeToggle';
+import { TooltipIcon } from '../components/TooltipIcon';
+import { EXECUTIVES, RED_TEAM } from '../constants/executives';
+import { INDUSTRIES, guessIndustries, matchIndustry } from '../constants/industries';
 import { api } from '../services/api';
-import { useStartupStore } from '../store/useStartupStore';
-import { useMeetingStore } from '../store/useMeetingStore';
+import { errorMessage } from '../utils/meeting';
 
-const ALL_EXECUTIVES = [
-  { id: 'CEO', desc: 'Vision & Strategy' },
-  { id: 'CTO', desc: 'Tech & Architecture' },
-  { id: 'Product Manager', desc: 'Roadmap & MVP' },
-  { id: 'Product Designer', desc: 'UX & Flows' },
-  { id: 'Growth & Marketing', desc: 'Launch & Growth' },
-  { id: 'Finance & Operations', desc: 'Costs & Revenue' },
-  { id: 'Investor & Risk Advisor', desc: 'Risk & Investment' },
-];
+const STAGES = ['Idea Stage', 'Pre-Seed', 'Seed', 'Series A+', 'Growth / Expansion', 'Established / Profitable'];
+const INDUSTRY_SLOTS = ['Primary (Required)', 'Secondary (Required)', 'Third (Optional)'];
 
-const INDUSTRIES = [
-  'SaaS', 'Marketplace', 'Consumer App', 'FinTech', 'HealthTech',
-  'EdTech', 'AI / ML', 'E-commerce', 'Social Network', 'Developer Tools',
-  'Climate Tech', 'Enterprise Software', 'Gaming', 'Media & Entertainment',
-  'BioTech', 'Hardware', 'Robotics', 'SpaceTech', 'Web3 / Crypto', 'Cybersecurity',
-  'Logistics', 'PropTech', 'Other',
-];
+// The server allows 10,000 characters, and the stage and capital notes are appended.
+const DESCRIPTION_LIMIT = 9700;
+const CAPITAL_LIMIT = 200;
 
-const INDUSTRY_KEYWORDS: Record<string, string[]> = {
-  'SaaS': ['saas', 'software', 'subscription', 'cloud', 'b2b', 'platform', 'b2b software', 'service'],
-  'Marketplace': ['marketplace', 'peer-to-peer', 'two-sided', 'connect', 'connects', 'buyers', 'sellers', 'exchange', 'hub'],
-  'Consumer App': ['consumer', 'b2c', 'mobile', 'app', 'application', 'personal', 'tracker', 'habit', 'lifestyle'],
-  'FinTech': ['fintech', 'finance', 'banking', 'payment', 'investing', 'trading', 'loan', 'credit', 'money', 'wallet', 'crypto', 'financial'],
-  'HealthTech': ['health', 'medical', 'fitness', 'wellness', 'patient', 'doctor', 'clinic', 'hospital', 'telehealth', 'care', 'therapy'],
-  'EdTech': ['education', 'learning', 'students', 'school', 'tutor', 'course', 'university', 'teach', 'teacher', 'academy'],
-  'AI / ML': ['ai', 'machine learning', 'artificial intelligence', 'llm', 'generative', 'model', 'neural', 'nlp', 'gpt', 'bot', 'intelligent', 'automate', 'smart'],
-  'E-commerce': ['e-commerce', 'ecommerce', 'retail', 'store', 'shop', 'cart', 'checkout', 'dtc', 'd2c', 'buy', 'sell', 'goods', 'products'],
-  'Social Network': ['social', 'community', 'network', 'friends', 'creators', 'share', 'chat', 'messaging', 'dating'],
-  'Developer Tools': ['developer', 'devtool', 'api', 'sdk', 'ide', 'git', 'coding', 'programmer', 'code', 'devs', 'engineers'],
-  'Climate Tech': ['climate', 'sustainability', 'carbon', 'green', 'renewable', 'energy', 'environment', 'eco'],
-  'Enterprise Software': ['enterprise', 'corporate', 'large business', 'erp', 'crm', 'hr', 'management', 'b2b enterprise'],
-  'Gaming': ['game', 'gaming', 'esports', 'players', 'console', 'play', 'gamers', 'multiplayer'],
-  'Media & Entertainment': ['media', 'entertainment', 'content', 'video', 'music', 'streaming', 'podcast', 'creator', 'movies'],
-  'BioTech': ['biotech', 'biology', 'genetics', 'pharma', 'drug', 'therapeutics', 'clinical'],
-  'Hardware': ['hardware', 'device', 'electronics', 'iot', 'wearable', 'manufacturing', 'physical', 'equipment'],
-  'Robotics': ['robot', 'robotics', 'automation', 'drone', 'autonomous', 'machines'],
-  'SpaceTech': ['space', 'satellite', 'rocket', 'aerospace', 'orbit'],
-  'Web3 / Crypto': ['web3', 'crypto', 'blockchain', 'nft', 'defi', 'token', 'smart contract', 'decentralized', 'web 3'],
-  'Cybersecurity': ['security', 'cybersecurity', 'hacker', 'threat', 'firewall', 'auth', 'encryption', 'privacy', 'protect', 'data protection'],
-  'Logistics': ['logistics', 'supply chain', 'delivery', 'shipping', 'freight', 'warehouse', 'transport', 'cargo'],
-  'PropTech': ['real estate', 'proptech', 'property', 'housing', 'tenant', 'landlord', 'rent', 'lease'],
-};
+const MODES = [
+  {
+    key: 'sharkTank',
+    label: 'Shark Tank',
+    caption: 'Hostile board',
+    color: '#ef4444',
+    help: 'Every executive drops the polite feedback and hunts for flaws like a skeptical investor.',
+  },
+  {
+    key: 'investorLens',
+    label: 'Investor Lens',
+    caption: 'VC perspective',
+    color: '#059669',
+    help: 'Every executive judges the idea on return, market size and exit potential.',
+  },
+  {
+    key: 'redTeam',
+    label: 'Red Team',
+    caption: "Devil's Advocate",
+    color: '#7c3aed',
+    help: 'Adds an eighth executive who looks for single points of failure and breaks the echo chamber.',
+  },
+] as const;
 
-type Step = 1 | 2 | 3;
-
-const TooltipIcon = ({ text }: { text: string }) => (
-  <div className="group relative inline-flex items-center ml-2" onClick={e => e.stopPropagation()}>
-    <div className="w-5 h-5 rounded-full border-2 border-current flex items-center justify-center text-[12px] font-sans font-extrabold cursor-help opacity-70 group-hover:opacity-100">i</div>
-    <div className="absolute bottom-full left-1/2 -translate-x-1/2 mb-3 w-80 p-4 bg-black text-white text-base font-sans rounded-xl opacity-0 group-hover:opacity-100 pointer-events-none transition-opacity z-50 shadow-2xl leading-relaxed">
-      {text}
-      <div className="absolute top-full left-1/2 -translate-x-1/2 border-8 border-transparent border-t-black"></div>
-    </div>
-  </div>
-);
+function Field({ label, hint, children }: { label: ReactNode; hint?: ReactNode; children: ReactNode }) {
+  return (
+    <label className="block flex-1 basis-52">
+      <span className="mb-1 flex items-baseline justify-between gap-2 text-lg font-bold">
+        <span className="flex items-center">{label}</span>
+        {hint && <span className="text-sm font-normal text-black/50">{hint}</span>}
+      </span>
+      {children}
+    </label>
+  );
+}
 
 export function NewStartupPage() {
   const navigate = useNavigate();
-  const { startups, addStartup } = useStartupStore();
-  const { setIdea } = useMeetingStore();
-
-  const [step, setStep] = useState<Step>(1);
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
-  const [industryPrimary, setIndustryPrimary] = useState('');
-  const [industrySecondary, setIndustrySecondary] = useState('');
-  const [industryThird, setIndustryThird] = useState('');
-  const [isSharkTank, setIsSharkTank] = useState(false);
-  const [isInvestorLens, setIsInvestorLens] = useState(false);
-  const [includeRedTeam, setIncludeRedTeam] = useState(false);
+  const [industries, setIndustries] = useState(['', '', '']);
+  const [pickedByHand, setPickedByHand] = useState(false);
+  const [stage, setStage] = useState(STAGES[0]);
   const [capital, setCapital] = useState('');
-  const [stage, setStage] = useState('Idea Stage');
-  const [selectedExecs, setSelectedExecs] = useState<string[]>(ALL_EXECUTIVES.map(e => e.id));
-  const [isLoading, setIsLoading] = useState(false);
-  const [isClassifying, setIsClassifying] = useState(false);
+  const [modes, setModes] = useState({ sharkTank: false, investorLens: false, redTeam: false });
+  const [executives, setExecutives] = useState(EXECUTIVES.map((executive) => executive.role));
+  const [isLaunching, setLaunching] = useState(false);
+  const [isClassifying, setClassifying] = useState(false);
   const [error, setError] = useState('');
-  const [industryManuallySet, setIndustryManuallySet] = useState(false);
 
-  React.useEffect(() => {
-    if (industryManuallySet || !description.trim() || description.length < 5) return;
+  useEffect(() => {
+    const text = description.trim();
+    if (pickedByHand || text.length < 20) return;
 
-    // 1. Instant optimistic update using local keywords
-    const lowerDesc = description.toLowerCase();
-    const scores: { ind: string, score: number }[] = [];
-    for (const ind of INDUSTRIES) {
-      if (ind === 'Other') continue;
-      let score = 0;
-      const keywords = INDUSTRY_KEYWORDS[ind] || [];
-      for (const kw of keywords) {
-        const regex = new RegExp(`\\b${kw}\\b`, 'i');
-        if (regex.test(lowerDesc)) score += 1;
-      }
-      if (score > 0) scores.push({ ind, score });
-    }
-    scores.sort((a, b) => b.score - a.score);
-    
-    // Set optimistically only if we don't already have one
-    if (scores.length > 0 && !industryPrimary) setIndustryPrimary(scores[0].ind);
-    if (scores.length > 1 && !industrySecondary) setIndustrySecondary(scores[1].ind);
-    if (scores.length > 2 && !industryThird) setIndustryThird(scores[2].ind);
-
-    // 2. Slower, highly accurate AI call
-    const timeoutId = setTimeout(async () => {
-      setIsClassifying(true);
+    let cancelled = false;
+    const timer = setTimeout(async () => {
+      setClassifying(true);
       try {
-        const res = await api.classifyStartup(description);
-        
-        const matchIndustry = (val: string) => {
-          if (!val) return '';
-          const lower = val.toLowerCase();
-          return INDUSTRIES.find(i => i.toLowerCase() === lower) || '';
-        };
-
-        if (res.primary && !industryManuallySet) setIndustryPrimary(matchIndustry(res.primary));
-        if (res.secondary && !industryManuallySet) setIndustrySecondary(matchIndustry(res.secondary));
-        if (res.tertiary && !industryManuallySet) setIndustryThird(matchIndustry(res.tertiary));
-      } catch (err) {
-        console.error("Failed to classify industry", err);
+        const result = await api.classifyStartup(text);
+        const picks = [result.primary, result.secondary, result.tertiary].map(matchIndustry);
+        if (!cancelled) setIndustries(picks);
+      } catch {
+        // Classification is a convenience; the keyword guess stays in place.
       } finally {
-        setIsClassifying(false);
+        setClassifying(false);
       }
-    }, 400); // Debounce 400ms
+    }, 1200);
 
-    return () => clearTimeout(timeoutId);
-  }, [description, industryManuallySet]);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [description, pickedByHand]);
 
-  const toggleExec = (id: string) => {
-    setSelectedExecs(prev =>
-      prev.includes(id) ? prev.filter(e => e !== id) : [...prev, id]
-    );
+  const describe = (text: string) => {
+    setDescription(text);
+    if (pickedByHand) return;
+    const guesses = guessIndustries(text);
+    setIndustries((current) => current.map((value, index) => value || guesses.filter((g) => !current.includes(g))[index] || ''));
   };
 
-  const handleNext = async () => {
-    if (!name.trim() || !description.trim() || !industryPrimary || !industrySecondary) {
-      setError('Please fill in all required fields (Name, Description, Primary, and Secondary Industry).');
-      return;
-    }
-    setError('');
-    await handleLaunch();
+  const chooseIndustry = (slot: number, value: string) => {
+    setPickedByHand(true);
+    setIndustries((current) => current.map((existing, index) => (index === slot ? value : existing)));
   };
 
-  const handleLaunch = async () => {
-    if (selectedExecs.length < 1) {
-      setError('Select at least one executive.');
-      return;
-    }
+  const toggleExecutive = (role: string) =>
+    setExecutives((current) => (current.includes(role) ? current.filter((r) => r !== role) : [...current, role]));
 
-    const isDuplicate = startups.some(s => s.name.toLowerCase() === name.trim().toLowerCase() && s.description.toLowerCase().includes(description.trim().toLowerCase().substring(0, 20)));
-    if (isDuplicate) {
-      setError('You already have a startup with this exact idea! Go to your Dashboard to view it.');
-      return;
-    }
+  const validate = () => {
+    if (name.trim().length < 2) return 'Give your startup a name.';
+    if (description.trim().length < 10) return 'Describe the idea in at least 10 characters.';
+    if (!industries[0] || !industries[1]) return 'Select a primary and a secondary industry.';
+    if (executives.length === 0) return 'Select at least one executive.';
+    return '';
+  };
 
-    setIsLoading(true);
-    setError('');
+  const launch = async (event: FormEvent) => {
+    event.preventDefault();
+    const problem = validate();
+    setError(problem);
+    if (problem) return;
 
+    setLaunching(true);
     try {
-      const combinedIndustry = [industryPrimary, industrySecondary, industryThird].filter(Boolean).join(', ');
+      const existing = await api.listStartups();
+      const isDuplicate = existing.some(
+        (s) => s.name.toLowerCase() === name.trim().toLowerCase() && s.description.startsWith(description.trim()),
+      );
+      if (isDuplicate) throw new Error('You already have this startup. Open it from My Startups.');
 
-      let execs = [...selectedExecs];
-      if (includeRedTeam) {
-        execs.push("Red Team (Devil's Advocate)");
-      }
-
-      const types = [];
-      if (isSharkTank) types.push('shark_tank');
-      if (isInvestorLens) types.push('investor_lens');
-      const finalMeetingType = types.length > 0 ? types.join(',') : 'full_board';
+      const board = modes.redTeam ? [...executives, RED_TEAM] : executives;
+      const meetingType = [modes.sharkTank && 'shark_tank', modes.investorLens && 'investor_lens'].filter(Boolean).join(',');
 
       const startup = await api.createStartup({
-        name,
-        description: `${description}\n\n[CAPITAL: ${capital || 'Unknown'}]\n[STAGE: ${stage}]`,
-        industry: combinedIndustry,
-        executives: execs,
+        name: name.trim(),
+        description: `${description.trim()}\n\n[CAPITAL: ${capital.trim() || 'Unknown'}]\n[STAGE: ${stage}]`,
+        industry: industries.filter(Boolean).join(', '),
+        executives: board,
       });
-
-      addStartup(startup);
-      setIdea(name, description);
-
       const meeting = await api.createMeeting({
         startup_id: startup.id,
-        meeting_type: finalMeetingType,
-        executives: execs,
+        meeting_type: meetingType || 'full_board',
+        executives: board,
       });
-
-      navigate(`/?meetingId=${meeting.id}&startup_id=${startup.id}&startup_name=${encodeURIComponent(name)}&description=${encodeURIComponent(description)}&industry=${encodeURIComponent(combinedIndustry)}&execs=${encodeURIComponent(execs.join(','))}&meeting_type=${encodeURIComponent(finalMeetingType)}`);
-    } catch (err: any) {
-      setError(err.message || 'Failed to create startup. Check if the backend is running.');
-    } finally {
-      setIsLoading(false);
+      navigate(`/?meetingId=${meeting.id}`);
+    } catch (reason) {
+      setError(errorMessage(reason));
+      setLaunching(false);
     }
   };
 
   return (
-    <div style={{
-      width: '100vw', minHeight: '100vh', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: '40px 0', boxSizing: 'border-box', overflowX: 'hidden',
-      background: '#FFF4E9',
-      backgroundImage: `linear-gradient(rgba(0,0,0,0.05) 1px, transparent 1px), linear-gradient(90deg, rgba(0,0,0,0.05) 1px, transparent 1px)`,
-      backgroundSize: '40px 40px',
-      fontFamily: "'Caveat', cursive",
-      color: '#000',
-    }}>
-
-      {/* Back button */}
-      <button
-        onClick={() => navigate('/')}
-        style={{
-          position: 'absolute', top: 24, left: 24,
-          background: 'transparent', border: '2px solid #000', borderRadius: 8,
-          padding: '6px 16px', cursor: 'pointer', fontSize: 18,
-          fontFamily: "'Caveat', cursive", fontWeight: 600,
-          boxShadow: '3px 3px 0 #000',
-          transform: 'rotate(-1deg)',
-          color: '#000',
-        }}
-      >
+    <main className="paper flex min-h-screen flex-col items-center justify-center gap-6 px-4 py-10">
+      <Link to="/" className="btn -rotate-1 self-start">
         ← Back
-      </button>
+      </Link>
 
-
-
-      <motion.div key="step1"
-        initial={{ opacity: 0, scale: 0.95 }} animate={{ opacity: 1, scale: 1 }}
-        transition={{ duration: 0.35 }}
-        style={{
-          background: '#FFF4E9', border: '2px solid #000', borderRadius: 16,
-          padding: '32px 40px', width: 600, boxShadow: '6px 6px 0 #000',
-          transform: 'rotate(-0.5deg)',
-        }}
+      <motion.form
+        onSubmit={launch}
+        initial={{ opacity: 0, scale: 0.95 }}
+        animate={{ opacity: 1, scale: 1 }}
+        className="card w-full max-w-2xl -rotate-[0.5deg] space-y-5 bg-paper"
       >
-        <h1 style={{ fontSize: 32, fontWeight: 800, marginBottom: 4 }}>Your Startup Idea</h1>
-        <p style={{ fontSize: 18, color: 'rgba(0,0,0,0.6)', marginBottom: 20 }}>Tell the boardroom what you're building.</p>
-
-        <div style={{ marginBottom: 16 }}>
-          <label style={{ fontSize: 18, fontWeight: 700, display: 'block', marginBottom: 4 }}>Startup Name</label>
-          <input
-            value={name} onChange={e => setName(e.target.value)}
-            placeholder="e.g. TravelMind AI"
-            style={{
-              width: '100%', border: '2px solid #000', borderRadius: 8, padding: '10px 14px',
-              fontSize: 18, fontFamily: "'Caveat', cursive", background: 'transparent',
-              outline: 'none', boxSizing: 'border-box',
-              color: '#000',
-            }}
-          />
+        <div>
+          <h1 className="text-3xl font-extrabold">Your Startup Idea</h1>
+          <p className="text-lg text-black/60">Tell the boardroom what you're building.</p>
         </div>
 
-        <div style={{ marginBottom: 16 }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: 4 }}>
-            <label style={{ fontSize: 18, fontWeight: 700, display: 'block' }}>Description</label>
-            <span style={{ fontSize: 14, color: 'rgba(0,0,0,0.5)' }}>Max 10,000 chars</span>
-          </div>
+        <Field label="Startup Name">
+          <input value={name} onChange={(e) => setName(e.target.value)} maxLength={100} placeholder="e.g. TravelMind AI" className="field" />
+        </Field>
+
+        <Field label="Description" hint={`${description.length} / ${DESCRIPTION_LIMIT}`}>
           <textarea
-            value={description} onChange={e => setDescription(e.target.value)}
+            value={description}
+            onChange={(e) => describe(e.target.value)}
+            maxLength={DESCRIPTION_LIMIT}
+            rows={4}
             placeholder="e.g. An AI-powered travel planner that builds personalized itineraries..."
-            rows={3}
-            style={{
-              width: '100%', border: '2px solid #000', borderRadius: 8, padding: '10px 14px',
-              fontSize: 18, fontFamily: "'Caveat', cursive", background: 'transparent',
-              outline: 'none', resize: 'none', boxSizing: 'border-box',
-              color: '#000',
-            }}
+            className="field resize-y"
           />
-        </div>
+        </Field>
 
-        <div style={{ marginBottom: 20 }}>
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 4 }}>
-            <label style={{ fontSize: 18, fontWeight: 700 }}>Industry (Select up to 3)</label>
-            {isClassifying && <span style={{ fontSize: 14, color: '#ef4444', fontWeight: 600, animation: 'pulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite' }}>AI Auto-selecting...</span>}
+        <fieldset>
+          <legend className="mb-1 flex w-full justify-between text-lg font-bold">
+            <span>Industry (Select up to 3)</span>
+            {isClassifying && <span className="animate-pulse text-sm text-red-500">AI auto-selecting...</span>}
+          </legend>
+          <div className="flex flex-wrap gap-2">
+            {INDUSTRY_SLOTS.map((placeholder, slot) => (
+              <select
+                key={placeholder}
+                aria-label={placeholder}
+                value={industries[slot]}
+                onChange={(e) => chooseIndustry(slot, e.target.value)}
+                className="field flex-1 basis-36 text-base"
+              >
+                <option value="" disabled={slot < 2}>
+                  {placeholder}
+                </option>
+                {INDUSTRIES.map((industry) => (
+                  <option key={industry} value={industry} disabled={industries.includes(industry) && industries[slot] !== industry}>
+                    {industry}
+                  </option>
+                ))}
+              </select>
+            ))}
           </div>
-          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-            <select
-              value={industryPrimary} onChange={e => { setIndustryPrimary(e.target.value); setIndustryManuallySet(true); }}
-              style={{
-                flex: '1', minWidth: '120px', border: '2px solid #000', borderRadius: 8, padding: '8px 10px',
-                fontSize: 16, fontFamily: "'Caveat', cursive", background: 'transparent',
-                outline: 'none', color: '#000', cursor: 'pointer', appearance: 'none'
-              }}
-            >
-              <option value="" disabled>Primary (Required)</option>
-              {INDUSTRIES.map(ind => <option key={ind} value={ind} disabled={ind === industrySecondary || ind === industryThird}>{ind}</option>)}
-            </select>
+        </fieldset>
 
-            <select
-              value={industrySecondary} onChange={e => { setIndustrySecondary(e.target.value); setIndustryManuallySet(true); }}
-              style={{
-                flex: '1', minWidth: '120px', border: '2px solid #000', borderRadius: 8, padding: '8px 10px',
-                fontSize: 16, fontFamily: "'Caveat', cursive", background: 'transparent',
-                outline: 'none', color: '#000', cursor: 'pointer', appearance: 'none'
-              }}
-            >
-              <option value="" disabled>Secondary (Required)</option>
-              {INDUSTRIES.map(ind => <option key={ind} value={ind} disabled={ind === industryPrimary || ind === industryThird}>{ind}</option>)}
+        <div className="flex flex-wrap gap-4">
+          <Field
+            label={
+              <>
+                Startup Stage
+                <TooltipIcon text="How mature the company is. The board tailors its advice to it." />
+              </>
+            }
+          >
+            <select value={stage} onChange={(e) => setStage(e.target.value)} className="field text-base">
+              {STAGES.map((option) => (
+                <option key={option}>{option}</option>
+              ))}
             </select>
-
-            <select
-              value={industryThird} onChange={e => { setIndustryThird(e.target.value); setIndustryManuallySet(true); }}
-              style={{
-                flex: '1', minWidth: '120px', border: '2px solid #000', borderRadius: 8, padding: '8px 10px',
-                fontSize: 16, fontFamily: "'Caveat', cursive", background: 'transparent',
-                outline: 'none', color: '#000', cursor: 'pointer', appearance: 'none'
-              }}
-            >
-              <option value="">Third (Optional)</option>
-              {INDUSTRIES.map(ind => <option key={ind} value={ind} disabled={ind === industryPrimary || ind === industrySecondary}>{ind}</option>)}
-            </select>
-          </div>
-        </div>
-
-        <div style={{ display: 'flex', gap: 16, marginBottom: 20, flexWrap: 'wrap' }}>
-          <div style={{ flex: '1 1 200px' }}>
-            <label style={{ fontSize: 18, fontWeight: 700, display: 'flex', alignItems: 'center', marginBottom: 4 }}>
-              Startup Stage
-              <TooltipIcon text="The current maturity level of your company. This helps executives tailor their advice (e.g., focusing on product-market fit for Idea Stage vs. scaling operations for Series A)." />
-            </label>
-            <select
-              value={stage} onChange={e => setStage(e.target.value)}
-              style={{
-                width: '100%', border: '2px solid #000', borderRadius: 8, padding: '10px 14px',
-                fontSize: 16, fontFamily: "'Caveat', cursive", background: 'transparent',
-                outline: 'none', color: '#000', cursor: 'pointer', appearance: 'none'
-              }}
-            >
-              <option value="Idea Stage">Idea Stage</option>
-              <option value="Pre-Seed">Pre-Seed</option>
-              <option value="Seed">Seed</option>
-              <option value="Series A">Series A+</option>
-              <option value="Growth / Expansion">Growth / Expansion</option>
-              <option value="Established / Profitable">Established / Profitable</option>
-            </select>
-          </div>
-          <div style={{ flex: '1 1 200px' }}>
-            <label style={{ fontSize: 18, fontWeight: 700, display: 'flex', alignItems: 'center', marginBottom: 4 }}>
-              Initial Capital / Runway
-              <TooltipIcon text="How much funding you have for this startup. Feel free to mention if you are backed by multiple sources (e.g., Zoho for Startups, Amazon for Startups, or Y Combinator). The AI will adapt its advice based on your backing!" />
-            </label>
+          </Field>
+          <Field
+            label={
+              <>
+                Capital / Runway
+                <TooltipIcon text="Funding you have, including backers or startup programmes. The board factors it in." />
+              </>
+            }
+          >
             <input
-              value={capital} onChange={e => setCapital(e.target.value)}
-              placeholder="e.g. $2M Seed funding, backed by Y Combinator"
-              style={{
-                width: '100%', border: '2px solid #000', borderRadius: 8, padding: '10px 14px',
-                fontSize: 16, fontFamily: "'Caveat', cursive", background: 'transparent',
-                outline: 'none', boxSizing: 'border-box', color: '#000',
-              }}
+              value={capital}
+              onChange={(e) => setCapital(e.target.value)}
+              maxLength={CAPITAL_LIMIT}
+              placeholder="e.g. $50k from friends and family"
+              className="field text-base"
             />
+          </Field>
+        </div>
+
+        <fieldset>
+          <legend className="mb-2 text-lg font-bold">Your Board</legend>
+          <div className="flex flex-wrap gap-2">
+            {EXECUTIVES.map(({ role, focus }) => {
+              const selected = executives.includes(role);
+              return (
+                <button
+                  key={role}
+                  type="button"
+                  title={focus}
+                  aria-pressed={selected}
+                  onClick={() => toggleExecutive(role)}
+                  className={`rounded-full border-2 border-black px-3 py-1 text-sm font-bold ${selected ? 'bg-black text-paper' : 'opacity-60'}`}
+                >
+                  {role}
+                </button>
+              );
+            })}
           </div>
+        </fieldset>
+
+        <div className="flex flex-wrap gap-4">
+          {MODES.map(({ key, ...mode }) => (
+            <ModeToggle key={key} {...mode} checked={modes[key]} onChange={(on) => setModes((current) => ({ ...current, [key]: on }))} />
+          ))}
         </div>
 
-        <div style={{ marginBottom: 20, display: 'flex', gap: 16, flexWrap: 'wrap' }}>
-          <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', flex: 1, minWidth: '200px' }}>
-            <div style={{ position: 'relative', width: 40, height: 22 }}>
-              <input type="checkbox" checked={isSharkTank} onChange={e => setIsSharkTank(e.target.checked)} style={{ opacity: 0, width: 0, height: 0 }} />
-              <span style={{ position: 'absolute', cursor: 'pointer', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: isSharkTank ? '#ef4444' : 'rgba(0,0,0,0.2)', transition: '.4s', borderRadius: 34, border: '2px solid #000' }}>
-                <span style={{ position: 'absolute', height: 14, width: 14, left: 2, bottom: 2, backgroundColor: 'white', transition: '.4s', borderRadius: '50%', transform: isSharkTank ? 'translateX(18px)' : 'translateX(0)', border: '2px solid #000' }} />
-              </span>
-            </div>
-            <div>
-              <div style={{ fontSize: 16, fontWeight: 700, color: isSharkTank ? '#ef4444' : '#000', display: 'flex', alignItems: 'center' }}>
-                Shark Tank
-                <TooltipIcon text="Affects all executives. Abandons polite feedback. They become hostile, skeptical venture capitalists aggressively hunting for flaws and tearing apart weak assumptions." />
-              </div>
-              <div style={{ fontSize: 12, color: 'rgba(0,0,0,0.6)' }}>Hostile board</div>
-            </div>
-          </label>
+        {error && (
+          <p role="alert" className="text-base text-red-700">
+            {error}
+          </p>
+        )}
 
-          <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', flex: 1, minWidth: '200px' }}>
-            <div style={{ position: 'relative', width: 40, height: 22 }}>
-              <input type="checkbox" checked={isInvestorLens} onChange={e => setIsInvestorLens(e.target.checked)} style={{ opacity: 0, width: 0, height: 0 }} />
-              <span style={{ position: 'absolute', cursor: 'pointer', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: isInvestorLens ? '#10b981' : 'rgba(0,0,0,0.2)', transition: '.4s', borderRadius: 34, border: '2px solid #000' }}>
-                <span style={{ position: 'absolute', height: 14, width: 14, left: 2, bottom: 2, backgroundColor: 'white', transition: '.4s', borderRadius: '50%', transform: isInvestorLens ? 'translateX(18px)' : 'translateX(0)', border: '2px solid #000' }} />
-              </span>
-            </div>
-            <div>
-              <div style={{ fontSize: 16, fontWeight: 700, color: isInvestorLens ? '#10b981' : '#000', display: 'flex', alignItems: 'center' }}>
-                Investor Lens
-                <TooltipIcon text="Affects all executives. Evaluates strictly on ROI, market size, and exit strategy. They ignore 'nice-to-haves' and demand proof of massive revenue growth." />
-              </div>
-              <div style={{ fontSize: 12, color: 'rgba(0,0,0,0.6)' }}>VC perspective</div>
-            </div>
-          </label>
-
-          <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', flex: 1, minWidth: '200px' }}>
-            <div style={{ position: 'relative', width: 40, height: 22 }}>
-              <input type="checkbox" checked={includeRedTeam} onChange={e => setIncludeRedTeam(e.target.checked)} style={{ opacity: 0, width: 0, height: 0 }} />
-              <span style={{ position: 'absolute', cursor: 'pointer', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: includeRedTeam ? '#8b5cf6' : 'rgba(0,0,0,0.2)', transition: '.4s', borderRadius: 34, border: '2px solid #000' }}>
-                <span style={{ position: 'absolute', height: 14, width: 14, left: 2, bottom: 2, backgroundColor: 'white', transition: '.4s', borderRadius: '50%', transform: includeRedTeam ? 'translateX(18px)' : 'translateX(0)', border: '2px solid #000' }} />
-              </span>
-            </div>
-            <div>
-              <div style={{ fontSize: 16, fontWeight: 700, color: includeRedTeam ? '#8b5cf6' : '#000', display: 'flex', alignItems: 'center' }}>
-                Red Team
-                <TooltipIcon text="Adds an 8th executive (Devil's Advocate) who hunts for single points of failure, catastrophic risks, and prevents the board from agreeing in an echo-chamber." />
-              </div>
-              <div style={{ fontSize: 12, color: 'rgba(0,0,0,0.6)' }}>Devil's Advocate</div>
-            </div>
-          </label>
-        </div>
-
-        {error && <p style={{ color: '#c0392b', fontSize: 16, marginBottom: 12 }}>{error}</p>}
-
-        <button onClick={handleNext} disabled={isLoading} style={{
-          width: '100%', padding: '12px', background: '#000', color: '#FFF4E9',
-          border: '2px solid #000', borderRadius: 8, fontSize: 20, fontWeight: 700,
-          fontFamily: "'Caveat', cursive", cursor: isLoading ? 'wait' : 'pointer',
-          boxShadow: '4px 4px 0 rgba(0,0,0,0.3)', transition: 'transform 0.1s',
-          opacity: isLoading ? 0.7 : 1,
-        }}>
-          {isLoading ? 'Calling the board...' : 'Launch Meeting →'}
+        <button type="submit" disabled={isLaunching} className="btn btn-dark w-full py-3 text-xl">
+          {isLaunching ? 'Calling the board...' : 'Launch Meeting →'}
         </button>
-      </motion.div>
-    </div>
+      </motion.form>
+    </main>
   );
 }

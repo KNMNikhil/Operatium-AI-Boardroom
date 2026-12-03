@@ -1,69 +1,62 @@
-import React, { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { useMeetingStore } from '../store/useMeetingStore';
+import { useEffect, useState, type FormEvent } from 'react';
+import type { Phase } from '../store/useMeetingStore';
 
-export function CommandInput({ onSubmit, onGenerateReport }: { onSubmit: (text: string) => void, onGenerateReport?: () => void }) {
+interface Props {
+  phase: Phase;
+  isGeneratingReport: boolean;
+  onSubmit: (question: string) => void;
+  onGenerateReport: () => void;
+}
+
+const MIN_LENGTH = 2;
+
+export function CommandInput({ phase, isGeneratingReport, onSubmit, onGenerateReport }: Props) {
   const [input, setInput] = useState('');
-  const { addTimelineEvent, qaState } = useMeetingStore();
-  const [isLoading, setIsLoading] = useState(false);
-
   const [warning, setWarning] = useState('');
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (qaState !== 'asking_questions') {
-      setWarning('The meeting is in process. Please maintain silence and ask no questions now.');
-      setTimeout(() => setWarning(''), 3500);
+  useEffect(() => {
+    if (!warning) return;
+    const timer = setTimeout(() => setWarning(''), 3500);
+    return () => clearTimeout(timer);
+  }, [warning]);
+
+  const handleSubmit = (event: FormEvent) => {
+    event.preventDefault();
+    if (phase === 'talking') {
+      setWarning('The board has the floor. You can ask once they finish.');
       return;
     }
-    if (!input.trim() || isLoading) return;
-    
-    const userIdea = input;
+    if (phase === 'idle' || input.trim().length < MIN_LENGTH) return;
+    onSubmit(input.trim());
     setInput('');
-    setIsLoading(true);
-
-    try {
-      await onSubmit(userIdea);
-    } catch (err: any) {
-      addTimelineEvent(`Failed to send: ${err.message}`, 'System');
-    } finally {
-      setIsLoading(false);
-    }
   };
 
-
   return (
-    <div className="absolute bottom-8 left-1/2 -translate-x-1/2 w-full max-w-2xl px-4 pointer-events-auto flex items-center justify-center">
+    <div className="absolute bottom-8 left-1/2 z-20 flex w-full max-w-2xl -translate-x-1/2 items-start justify-center gap-3 px-4">
       {warning && (
-        <div className="fixed top-8 left-1/2 -translate-x-1/2 bg-[#c0392b] text-white border-2 border-black font-bold py-3 px-6 rounded-lg shadow-[4px_4px_0_rgba(0,0,0,1)] z-[100] text-xl font-['Caveat'] tracking-wider">
+        <div role="alert" className="fixed top-8 left-1/2 z-50 -translate-x-1/2 rounded-lg border-2 border-black bg-red-700 px-6 py-3 text-lg font-bold text-white shadow-sketch">
           {warning}
         </div>
       )}
-      <div className="flex-1 flex flex-col items-end">
-        <form onSubmit={handleSubmit} className="w-full bg-[#FFF4E9] border-2 border-black rounded-lg p-2 flex items-center gap-3 transition-all focus-within:border-black/70 rotate-[-1deg] shadow-[4px_4px_0_rgba(0,0,0,1)]">
-          <div className="w-8 h-8 rounded-full border-2 border-black flex items-center justify-center flex-shrink-0 bg-[#FFF4E9]">
-            <span className="text-black text-xs">✨</span>
-          </div>
-          <input 
-            type="text" 
+      <div className="flex-1">
+        <form onSubmit={handleSubmit} className="flex w-full -rotate-1 items-center gap-3 rounded-lg border-2 border-black bg-paper p-2 shadow-sketch">
+          <input
             value={input}
-            onChange={(e) => setInput(e.target.value)}
+            onChange={(event) => setInput(event.target.value)}
             maxLength={3000}
-            placeholder="Type your answer or follow-up question..." 
-            className="w-full bg-transparent border-none outline-none text-black placeholder:text-black/50 px-2 py-2 font-['Caveat'] text-2xl"
+            placeholder="Type your answer or follow-up question..."
+            aria-label="Question for the board"
+            className="min-w-0 flex-1 bg-transparent px-2 py-2 text-xl outline-none placeholder:text-black/50"
           />
-          <button type="submit" className="px-4 py-2 border-2 border-black bg-transparent hover:bg-black/5 rounded-lg text-xl font-bold font-['Caveat'] transition-colors shadow-[2px_2px_0_rgba(0,0,0,1)]">
+          <button type="submit" className="btn">
             Send
           </button>
         </form>
-        <div className="text-sm text-black/50 font-sans mt-2 mr-2 rotate-[-1deg]">Max 3,000 chars (~500 words)</div>
+        <div className="mt-2 mr-2 text-right text-sm text-black/50">Max 3,000 characters</div>
       </div>
-      {qaState === 'asking_questions' && onGenerateReport && (
-        <button
-          onClick={onGenerateReport}
-          className="ml-3 px-4 py-2 border-2 border-black bg-[#FFF4E9] hover:bg-black/5 rounded-lg text-xl font-bold font-['Caveat'] transition-colors shadow-[4px_4px_0_rgba(0,0,0,1)] flex-shrink-0"
-        >
-          Generate Report
+      {phase === 'open' && (
+        <button onClick={onGenerateReport} disabled={isGeneratingReport} className="btn mt-2 shrink-0">
+          {isGeneratingReport ? 'Generating...' : 'Generate Report'}
         </button>
       )}
     </div>

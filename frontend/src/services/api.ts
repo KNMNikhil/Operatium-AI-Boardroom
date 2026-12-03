@@ -1,6 +1,4 @@
-const API_BASE = import.meta.env.VITE_API_URL || 'http://127.0.0.1:8000';
-
-// ─── Types ────────────────────────────────────────────────────────────────────
+export const API_BASE: string = import.meta.env.VITE_API_URL || 'http://127.0.0.1:8000';
 
 export interface Startup {
   id: string;
@@ -12,9 +10,7 @@ export interface Startup {
   executives: string[];
   meeting_count: number;
   created_at: string;
-  updated_at: string;
   meetings?: Meeting[];
-  decisions?: Decision[];
   reports?: Report[];
 }
 
@@ -26,97 +22,83 @@ export interface Meeting {
   status: string;
   created_at: string;
   completed_at?: string;
-  messages?: MeetingMessage[];
-  decisions?: Decision[];
-  report?: Report;
+}
+
+export interface MeetingDetails extends Meeting {
+  startup: Startup;
+  messages: MeetingMessage[];
+  report: Report | null;
 }
 
 export interface MeetingMessage {
   id: string;
-  meeting_id: string;
   executive_role: string;
   content: string;
-  message_type: string;
   stage: string;
-  sequence_order: number;
   created_at: string;
+}
+
+export interface ReportContent {
+  validation_score?: number;
+  elevator_pitch?: string;
+  dashboard?: Record<string, number>;
+  strengths?: string[];
+  risks?: string[];
+  recommendations?: string[];
+  decisions?: string[];
+  next_steps?: string[];
+  assumptions?: string[];
+  kill_criteria?: string[];
+  interview_playbook?: string;
+  competitor_threats?: string;
+  burn_rate_calc?: string;
+  analysis?: Record<string, string>;
+  qa_history?: { question: string; answer: string }[];
 }
 
 export interface Report {
   id: string;
-  startup_id: string;
   meeting_id: string;
-  report_type: string;
-  content: Record<string, any>;
+  content: ReportContent;
   created_at: string;
 }
 
-export interface Decision {
-  id: string;
-  startup_id: string;
-  meeting_id: string;
-  decision_text: string;
-  made_by: string;
-  decision_type: string;
-  created_at: string;
-}
-
-// ─── Helpers ─────────────────────────────────────────────────────────────────
-
-async function apiFetch<T>(path: string, options?: RequestInit): Promise<T> {
-  const res = await fetch(`${API_BASE}${path}`, {
-    headers: { 'Content-Type': 'application/json' },
-    ...options,
-  });
-  if (!res.ok) {
-    const error = await res.json().catch(() => ({ detail: res.statusText }));
-    throw new Error(error.detail || 'API error');
+async function request<T>(path: string, options?: RequestInit): Promise<T> {
+  let response: Response;
+  try {
+    response = await fetch(`${API_BASE}${path}`, {
+      headers: { 'Content-Type': 'application/json' },
+      ...options,
+    });
+  } catch {
+    throw new Error('Cannot reach the server. Make sure the backend is running.');
   }
-  return res.json();
+  if (!response.ok) {
+    const body = await response.json().catch(() => ({}));
+    const detail = Array.isArray(body.detail)
+      ? body.detail.map((item: { loc: string[]; msg: string }) => `${item.loc.at(-1)}: ${item.msg}`).join(', ')
+      : body.detail || body.error;
+    throw new Error(detail || response.statusText);
+  }
+  return response.json();
 }
 
-// ─── Startups ─────────────────────────────────────────────────────────────────
+const post = <T>(path: string, body?: unknown) =>
+  request<T>(path, { method: 'POST', body: body === undefined ? undefined : JSON.stringify(body) });
 
 export const api = {
-  // Startups
   createStartup: (payload: { name: string; description: string; industry: string; executives: string[] }) =>
-    apiFetch<Startup>('/api/startups', { method: 'POST', body: JSON.stringify(payload) }),
-
+    post<Startup>('/api/startups', payload),
   classifyStartup: (description: string) =>
-    apiFetch<{ primary: string, secondary: string, tertiary: string }>('/api/startups/classify', { method: 'POST', body: JSON.stringify({ description }) }),
+    post<{ primary: string; secondary: string; tertiary: string }>('/api/startups/classify', { description }),
+  listStartups: () => request<Startup[]>('/api/startups'),
+  getStartup: (id: string) => request<Startup>(`/api/startups/${id}`),
+  deleteStartup: (id: string) => request<{ status: string }>(`/api/startups/${id}`, { method: 'DELETE' }),
 
-  listStartups: () =>
-    apiFetch<Startup[]>('/api/startups'),
-
-  getStartup: (id: string) =>
-    apiFetch<Startup>(`/api/startups/${id}`),
-
-  updateStage: (id: string, stage: string) =>
-    apiFetch<Startup>(`/api/startups/${id}/stage?stage=${stage}`, { method: 'PATCH' }),
-
-  deleteStartup: (id: string) =>
-    apiFetch<{ status: string }>(`/api/startups/${id}`, { method: 'DELETE' }),
-
-  // Meetings
-  createMeeting: (payload: { startup_id: string; meeting_type: string; executives: string[] }) =>
-    apiFetch<Meeting>('/api/meetings', { method: 'POST', body: JSON.stringify(payload) }),
-
-  getMeeting: (id: string) =>
-    apiFetch<Meeting>(`/api/meetings/${id}`),
-
-  generateReport: (meetingId: string) =>
-    apiFetch<{ status: string, report: Report }>(`/api/meetings/${meetingId}/report`, { method: 'POST' }),
-
-  createFollowup: (meetingId: string, payload: { question: string }) =>
-    apiFetch<{ status: string, meeting_id: string }>(`/api/meetings/${meetingId}/followup`, { method: 'POST', body: JSON.stringify(payload) }),
-
-  pivotMeeting: (meeting_id: string) =>
-    apiFetch<{ status: string, startup_id: string, name: string, description: string }>(`/api/meetings/${meeting_id}/pivot`, { method: 'POST' }),
-
-  endMeeting: (meetingId: string) =>
-    apiFetch<{ status: string }>(`/api/meetings/${meetingId}/end`, { method: 'POST' }),
-
-  // Health
-  health: () =>
-    apiFetch<{ status: string }>('/health'),
+  createMeeting: (payload: { startup_id: string; meeting_type: string; executives: string[]; updates?: string }) =>
+    post<Meeting>('/api/meetings', payload),
+  getMeeting: (id: string) => request<MeetingDetails>(`/api/meetings/${id}`),
+  endMeeting: (id: string) => post<{ status: string }>(`/api/meetings/${id}/end`),
+  generateReport: (id: string) => post<{ report: Report }>(`/api/meetings/${id}/report`),
+  pivotMeeting: (id: string) => post<{ meeting_id: string; name: string }>(`/api/meetings/${id}/pivot`),
 };

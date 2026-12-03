@@ -1,76 +1,41 @@
-const WS_BASE = import.meta.env.VITE_WS_URL || 'ws://127.0.0.1:8000';
+import { API_BASE } from './api';
 
-export type WSEventType =
-  | 'speaking'
-  | 'token'
-  | 'message_complete'
-  | 'stage_change'
-  | 'meeting_complete'
-  | 'error';
+const WS_BASE: string = import.meta.env.VITE_WS_URL || API_BASE.replace(/^http/, 'ws');
 
-export interface WSEvent {
-  type: WSEventType;
-  executive?: string;
-  stage?: string;
-  token?: string;
-  report?: Record<string, any>;
-  decisions?: any[];
-  data?: string;
-}
+export type BoardEvent =
+  | { type: 'stage_change'; stage: string }
+  | { type: 'speaking' | 'message_complete'; executive: string; stage: string }
+  | { type: 'token'; executive: string; stage: string; token: string }
+  | { type: 'meeting_complete' }
+  | { type: 'error'; data: string };
 
-export type WSEventHandler = (event: WSEvent) => void;
+/**
+ * Runs one exchange with the board over its own socket: the meeting itself ({})
+ * or a follow-up question. Returns a function that abandons the exchange.
+ */
+export function openExchange(
+  meetingId: string,
+  payload: { followup_question?: string },
+  onEvent: (event: BoardEvent) => void,
+): () => void {
+  const socket = new WebSocket(`${WS_BASE}/api/meetings/ws/${meetingId}`);
+  let settled = false;
 
-export class MeetingWebSocket {
-  private ws: WebSocket | null = null;
-  private handlers: WSEventHandler[] = [];
-  private meetingId: string;
+  socket.onopen = () => socket.send(JSON.stringify(payload));
+  socket.onmessage = (message) => {
+    if (settled) return;
+    const event: BoardEvent = JSON.parse(message.data);
+    settled = event.type === 'meeting_complete' || event.type === 'error';
+    onEvent(event);
+  };
+  socket.onclose = () => {
+    if (settled) return;
+    settled = true;
+    onEvent({ type: 'error', data: 'Connection to the boardroom was lost. Reload to resume.' });
+  };
 
-  constructor(meetingId: string) {
-    this.meetingId = meetingId;
-  }
-
-  connect(): Promise<void> {
-    return new Promise((resolve, reject) => {
-      this.ws = new WebSocket(`${WS_BASE}/api/meetings/ws/${this.meetingId}`);
-
-      this.ws.onopen = () => resolve();
-      this.ws.onerror = (e) => reject(new Error('WebSocket connection failed'));
-
-      this.ws.onmessage = (event) => {
-        try {
-          const data: WSEvent = JSON.parse(event.data);
-          this.handlers.forEach((h) => h(data));
-        } catch (e) {
-          console.error('[WS] Failed to parse message:', e);
-        }
-      };
-
-      this.ws.onclose = () => {
-        this.handlers.forEach((h) =>
-          h({ type: 'meeting_complete' })
-        );
-      };
-    });
-  }
-
-  send(data: Record<string, any>): void {
-    if (this.ws && this.ws.readyState === WebSocket.OPEN) {
-      this.ws.send(JSON.stringify(data));
-    }
-  }
-
-  onEvent(handler: WSEventHandler): void {
-    this.handlers.push(handler);
-  }
-
-  disconnect(): void {
-    if (this.ws) {
-      this.ws.close();
-      this.ws = null;
-    }
-  }
-
-  get isConnected(): boolean {
-    return this.ws?.readyState === WebSocket.OPEN;
-  }
+  return () => {
+    settled = true;
+    socket.close();
+  };
 }
