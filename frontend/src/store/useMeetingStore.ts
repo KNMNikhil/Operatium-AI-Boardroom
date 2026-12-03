@@ -1,8 +1,8 @@
 import { create } from 'zustand';
 import type { MeetingDetails, Report } from '../services/api';
 
-/** talking: the board has the floor. open: the founder may ask. closed: wrapped up. */
-export type Phase = 'idle' | 'talking' | 'open' | 'closed';
+/** talking: the board has the floor. open: the founder may ask. interrupted: the run failed part way. */
+export type Phase = 'idle' | 'talking' | 'open' | 'interrupted' | 'closed';
 
 export interface TimelineEntry {
   id: string;
@@ -35,6 +35,7 @@ interface MeetingState {
   finishSpeaking: () => void;
   takeFloor: () => void;
   openFloor: () => void;
+  interrupt: (reason: string) => void;
   close: () => void;
   setReport: (report: Report) => void;
 }
@@ -110,6 +111,9 @@ export const useMeetingStore = create<MeetingState>((set) => ({
 
   openFloor: () =>
     set((state) => ({ phase: 'open', live: null, timeline: [...state.timeline, entry('Any questions?', SYSTEM)] })),
+
+  interrupt: (reason) =>
+    set((state) => ({ phase: 'interrupted', live: null, endedAt: Date.now(), timeline: [...state.timeline, entry(reason, SYSTEM)] })),
 
   close: () =>
     set((state) =>

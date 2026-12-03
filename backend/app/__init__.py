@@ -1,1 +1,0 @@
-# Operatium app package

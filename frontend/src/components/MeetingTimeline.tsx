@@ -54,28 +54,32 @@ export function MeetingTimeline() {
   const live = useMeetingStore((state) => state.live);
   const scroller = useRef<HTMLDivElement>(null);
   const [isScrolledUp, setScrolledUp] = useState(false);
+  const isPinned = useRef(true);
   const [answer, setAnswer] = useState('');
 
   const scrollToBottom = () => scroller.current?.scrollTo({ top: scroller.current.scrollHeight, behavior: 'smooth' });
 
+  // Follow the conversation unless the reader has scrolled back.
   useEffect(() => {
-    if (scroller.current) scroller.current.scrollTop = scroller.current.scrollHeight;
-  }, [timeline]);
+    if (scroller.current && isPinned.current) scroller.current.scrollTop = scroller.current.scrollHeight;
+  }, [timeline, live]);
 
   const handleScroll = () => {
     const box = scroller.current;
-    if (box) setScrolledUp(box.scrollHeight - box.scrollTop - box.clientHeight > 50);
+    if (!box) return;
+    isPinned.current = box.scrollHeight - box.scrollTop - box.clientHeight <= 50;
+    setScrolledUp(!isPinned.current);
   };
 
   return (
-    <aside className="absolute top-36 right-6 bottom-36 z-10 hidden w-80 rotate-1 flex-col rounded-lg border-2 border-black bg-paper p-4 shadow-sketch md:flex">
+    <aside className="absolute top-60 right-4 bottom-48 left-4 z-10 flex rotate-1 flex-col rounded-lg border-2 border-black bg-paper p-4 shadow-sketch sm:bottom-36 md:top-36 md:right-6 md:left-auto md:w-80">
       <div className="mb-4 border-b-2 border-black pb-3">
         <div className="flex items-center justify-between">
           <h2 className="text-2xl font-bold">Timeline</h2>
           <MeetingClock />
         </div>
         {live && (
-          <div className="mt-3 ml-auto w-fit max-w-full -rotate-2 truncate rounded border-2 border-black px-2 py-1 font-bold">
+          <div className="mt-3 ml-auto w-fit max-w-full -rotate-2 rounded border-2 border-black px-2 py-1 text-base font-bold">
             {live.executive} speaking<span className="ml-1 animate-pulse">...</span>
           </div>
         )}

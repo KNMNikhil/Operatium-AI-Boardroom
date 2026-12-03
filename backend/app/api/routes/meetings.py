@@ -172,7 +172,7 @@ async def meeting_websocket(websocket: WebSocket, meeting_id: str):
         elif isinstance(e, ConfigurationError):
             message = str(e)
         else:
-            message = "The board hit a problem. Check that Ollama is running, then reload to resume."
+            message = "The board hit a problem. Check that Ollama is running, then try again."
         try:
             await websocket.send_json({"type": "error", "data": message})
             await websocket.close()

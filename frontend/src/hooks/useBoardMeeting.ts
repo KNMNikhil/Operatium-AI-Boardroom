@@ -27,8 +27,12 @@ export function useBoardMeeting(meetingId: string | null) {
           store().openFloor();
           break;
         case 'error':
-          store().note(event.data);
-          if (payload.followup_question) store().openFloor();
+          if (payload.followup_question) {
+            store().note(event.data);
+            store().openFloor();
+          } else {
+            store().interrupt(event.data);
+          }
           break;
       }
     });
@@ -62,6 +66,8 @@ export function useBoardMeeting(meetingId: string | null) {
     converse(meetingId, { followup_question: question });
   };
 
+  const reload = () => setAttempt((count) => count + 1);
+
   const endMeeting = async () => {
     if (!meetingId) return;
     abandon.current();
@@ -70,7 +76,7 @@ export function useBoardMeeting(meetingId: string | null) {
     } catch (error) {
       alert(`Failed to end the meeting: ${errorMessage(error)}`);
     }
-    setAttempt((count) => count + 1);
+    reload();
   };
 
   const generateReport = async () => {
@@ -89,5 +95,5 @@ export function useBoardMeeting(meetingId: string | null) {
     }
   };
 
-  return { ask, endMeeting, generateReport, isGeneratingReport };
+  return { ask, reload, endMeeting, generateReport, isGeneratingReport };
 }

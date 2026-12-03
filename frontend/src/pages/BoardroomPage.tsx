@@ -12,7 +12,7 @@ import { useMeetingStore } from '../store/useMeetingStore';
 
 export function BoardroomPage({ meetingId }: { meetingId: string | null }) {
   const navigate = useNavigate();
-  const { ask, endMeeting, generateReport, isGeneratingReport } = useBoardMeeting(meetingId);
+  const { ask, reload, endMeeting, generateReport, isGeneratingReport } = useBoardMeeting(meetingId);
   const details = useMeetingStore((state) => state.details);
   const report = useMeetingStore((state) => state.report);
   const phase = useMeetingStore((state) => state.phase);
@@ -46,6 +46,7 @@ export function BoardroomPage({ meetingId }: { meetingId: string | null }) {
         hasReport={Boolean(report) && phase === 'closed'}
         isGeneratingReport={isGeneratingReport}
         onEndMeeting={endMeeting}
+        onResume={reload}
         onOpenReport={openReport}
       />
       <MeetingTimeline />

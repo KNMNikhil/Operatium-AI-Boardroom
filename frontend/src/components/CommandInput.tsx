@@ -26,13 +26,17 @@ export function CommandInput({ phase, isGeneratingReport, onSubmit, onGenerateRe
       setWarning('The board has the floor. You can ask once they finish.');
       return;
     }
+    if (phase === 'interrupted') {
+      setWarning('The meeting was interrupted. Resume or end it first.');
+      return;
+    }
     if (phase === 'idle' || input.trim().length < MIN_LENGTH) return;
     onSubmit(input.trim());
     setInput('');
   };
 
   return (
-    <div className="absolute bottom-8 left-1/2 z-20 flex w-full max-w-2xl -translate-x-1/2 items-start justify-center gap-3 px-4">
+    <div className="absolute bottom-24 left-1/2 z-20 flex w-full max-w-2xl -translate-x-1/2 items-start justify-center gap-3 px-4 sm:bottom-8">
       {warning && (
         <div role="alert" className="fixed top-8 left-1/2 z-50 -translate-x-1/2 rounded-lg border-2 border-black bg-red-700 px-6 py-3 text-lg font-bold text-white shadow-sketch">
           {warning}

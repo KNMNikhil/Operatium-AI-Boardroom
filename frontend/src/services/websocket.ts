@@ -31,7 +31,7 @@ export function openExchange(
   socket.onclose = () => {
     if (settled) return;
     settled = true;
-    onEvent({ type: 'error', data: 'Connection to the boardroom was lost. Reload to resume.' });
+    onEvent({ type: 'error', data: 'Connection to the boardroom was lost.' });
   };
 
   return () => {
