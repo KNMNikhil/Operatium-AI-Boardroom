@@ -44,7 +44,7 @@ The default model runs locally through Ollama, but the app is not fully offline:
 | Service | Used for | What is sent | Required |
 | --- | --- | --- | --- |
 | Supabase | Database | Startups, meetings, messages, reports | Yes |
-| DuckDuckGo | Competitor search | Startup name and industry | Used by Growth & Marketing |
+| DuckDuckGo | Competitor search | Startup name, industry and the start of the description | Used by Growth & Marketing |
 | Google Gemini | Embeddings for the knowledge base and meeting memory | Pitches, transcripts, uploaded documents | Only with `GOOGLE_API_KEY` |
 | OpenRouter | Fallback model when Ollama fails | The full prompt | Only with `OPENROUTER_API_KEY` |
 
