@@ -8,3 +8,5 @@
 6. Use Conventional Commit prefixes (`feat:`, `fix:`, `docs:`, `test:`, `chore:`).
 
 Backend tests run against the in-memory database and stand-in model in `backend/tests/fakes.py`, so no credentials are needed.
+
+To load test a running backend, `pip install locust` and run `locust -f backend/locustfile.py`.
