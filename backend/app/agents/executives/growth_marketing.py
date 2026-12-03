@@ -1,13 +1,17 @@
+import asyncio
+
 from app.agents.base_executive import BaseExecutive
+from app.logger import logger
+
+
+def search_competitors(query: str) -> list[dict]:
+    from ddgs import DDGS
+
+    return list(DDGS().text(query, max_results=3))
 
 
 class GrowthMarketing(BaseExecutive):
     role = "Growth & Marketing"
-    model_name = "qwen2.5:1.5b"
-    rag_tags = [
-        "growth_frameworks", "marketing_frameworks", "distribution",
-        "cac", "go_to_market", "viral_loops",
-    ]
 
     @property
     def system_prompt(self) -> str:
@@ -45,39 +49,23 @@ When evaluating growth loops and GTM, you must heavily lean on the frameworks fr
 - Building a StoryBrand by Donald Miller
 - Contagious by Jonah Berger"""
 
-    async def analyze(
-        self,
-        startup_name: str,
-        startup_description: str,
-        industry: str,
-        startup_id: str | None = None,
-        context: str = "",
-        meeting_type: str = "full_board",
-    ):
-        competitors_text = ""
+    async def analyze(self, startup_name, startup_description, industry, startup_id="", context="", meeting_type="full_board"):
+        query = f"{startup_name} OR {industry} {startup_description[:50]} startup competitors alternatives"
         try:
-            import asyncio
-            from duckduckgo_search import DDGS
-            def search():
-                with DDGS() as ddgs:
-                    return list(ddgs.text(f"{startup_name} OR {industry} {startup_description[:50]} startup competitors alternatives", max_results=3))
-            
-            results = await asyncio.to_thread(search)
-            if results:
-                competitors_text = "\n\nCRITICAL KNOWLEDGE: REAL-WORLD COMPETITORS FOUND ON THE WEB (You MUST aggressively mention these URLs and ask how we beat them!):\n"
-                for res in results:
-                    competitors_text += f"- {res.get('title')}: {res.get('href')} ({res.get('body')})\n"
+            results = await asyncio.to_thread(search_competitors, query)
         except Exception as e:
-            print(f"[Growth] DDG Search failed: {e}")
+            logger.warning("competitor_search_failed", error=str(e))
+            results = []
 
-        new_context = context + competitors_text
+        if results:
+            found = "\n".join(f"- {r.get('title')}: {r.get('href')} ({r.get('body')})" for r in results)
+            context += (
+                "\n\nREAL-WORLD COMPETITORS FOUND ON THE WEB "
+                f"(mention them and ask how we beat them):\n{found}\n"
+            )
 
         async for token in super().analyze(
-            startup_name=startup_name,
-            startup_description=startup_description,
-            industry=industry,
-            startup_id=startup_id,
-            context=new_context,
-            meeting_type=meeting_type,
+            startup_name, startup_description, industry,
+            startup_id=startup_id, context=context, meeting_type=meeting_type,
         ):
             yield token

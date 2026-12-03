@@ -1,12 +1,8 @@
 from app.agents.base_executive import BaseExecutive
 
+
 class RedTeam(BaseExecutive):
     role = "Red Team (Devil's Advocate)"
-    model_name = "qwen2.5:1.5b"
-    rag_tags = [
-        "startup_failure", "risk_mitigation", "competitor_moats",
-        "confirmation_bias", "ycombinator_advice"
-    ]
 
     @property
     def system_prompt(self) -> str:

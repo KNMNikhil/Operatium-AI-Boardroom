@@ -1,99 +1,26 @@
-from pydantic import BaseModel, Field
-from typing import Optional, List
-from datetime import datetime
-import uuid
+from typing import List, Optional
 
+from pydantic import BaseModel, ConfigDict, Field
 
-# ─── Startup ────────────────────────────────────────────────────────────────
+from app.constants import EXECUTIVE_ROLES
+
 
 class StartupCreate(BaseModel):
-    name: str = Field(..., min_length=2, max_length=100, description="Name of the startup")
-    description: str = Field(..., min_length=10, max_length=10000, description="Detailed description")
-    industry: str = Field(..., min_length=2, max_length=50)
-    executives: List[str] = Field(
-        default=["CEO", "CTO", "Product Manager", "Product Designer", "Growth & Marketing", "Finance & Operations", "Investor & Risk Advisor"],
-        max_length=10
-    )
+    model_config = ConfigDict(str_strip_whitespace=True)
 
-class Startup(BaseModel):
-    id: str
-    name: str
-    description: str
-    industry: str
-    stage: str = "idea"
-    validation_score: int = 0
-    executives: List[str] = []
-    meeting_count: int = 0
-    created_at: Optional[datetime] = None
-    updated_at: Optional[datetime] = None
+    name: str = Field(..., min_length=2, max_length=100)
+    description: str = Field(..., min_length=10, max_length=10000)
+    # Up to three industries joined with commas.
+    industry: str = Field(..., min_length=2, max_length=150)
+    executives: List[str] = Field(default_factory=lambda: list(EXECUTIVE_ROLES), min_length=1, max_length=10)
 
-
-# ─── Meeting ─────────────────────────────────────────────────────────────────
 
 class MeetingCreate(BaseModel):
-    startup_id: str = Field(..., min_length=36, max_length=36) # UUID string length
+    startup_id: str = Field(..., min_length=36, max_length=36)
     meeting_type: str = Field(default="full_board", max_length=50)
-    executives: List[str] = Field(..., max_length=10)
-
-class Meeting(BaseModel):
-    id: str
-    startup_id: str
-    meeting_type: str
-    executives: List[str]
-    status: str = "pending"
-    created_at: Optional[datetime] = None
-    completed_at: Optional[datetime] = None
+    executives: List[str] = Field(..., min_length=1, max_length=10)
+    updates: Optional[str] = Field(default=None, max_length=3000)
 
 
-# ─── Meeting Message ──────────────────────────────────────────────────────────
-
-class MeetingMessage(BaseModel):
-    id: str
-    meeting_id: str
-    executive_role: str
-    content: str
-    message_type: str = "analysis"
-    stage: str = "analysis"
-    sequence_order: int = 0
-    created_at: Optional[datetime] = None
-
-
-# ─── Report ──────────────────────────────────────────────────────────────────
-
-class Report(BaseModel):
-    id: str
-    startup_id: str
-    meeting_id: str
-    report_type: str = "full"
-    content: dict = {}
-    created_at: Optional[datetime] = None
-
-
-# ─── Decision ────────────────────────────────────────────────────────────────
-
-class Decision(BaseModel):
-    id: str
-    startup_id: str
-    meeting_id: str
-    decision_text: str
-    made_by: str
-    decision_type: str = "recommendation"
-    created_at: Optional[datetime] = None
-
-
-# ─── WebSocket Events ─────────────────────────────────────────────────────────
-
-class WSEvent(BaseModel):
-    type: str  # "speaking" | "token" | "message_complete" | "stage_change" | "meeting_complete" | "error"
-    executive: Optional[str] = None
-    stage: Optional[str] = None
-    token: Optional[str] = None
-    message: Optional[dict] = None
-    data: Optional[dict] = None
-
-
-# ─── Follow-up ───────────────────────────────────────────────────────────────
-
-class FollowUpRequest(BaseModel):
-    question: str = Field(..., min_length=5, max_length=3000)
-    meeting_id: str = Field(..., min_length=36, max_length=36)
+class ClassifyRequest(BaseModel):
+    description: str = Field(..., min_length=5, max_length=10000)

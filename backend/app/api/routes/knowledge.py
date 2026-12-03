@@ -1,51 +1,31 @@
-"""
-knowledge.py — REST API routes for the Operatium Knowledge Management System.
+"""Manage the documents the executives retrieve from."""
 
-Endpoints:
-    POST   /api/knowledge/add              — Add text documents directly
-    POST   /api/knowledge/bulk-import      — Upload a PDF / MD / TXT file
-    DELETE /api/knowledge/delete/{source}  — Delete all chunks for a source
-    POST   /api/knowledge/reindex/{source} — Re-embed all chunks for a source
-    GET    /api/knowledge/sources          — List all indexed sources + counts
-    GET    /api/knowledge/roles            — List valid executive role tags
-"""
-
-from __future__ import annotations
-
-import asyncio
 from typing import Optional
 
-from fastapi import APIRouter, HTTPException, UploadFile, File, Form, Query, Request, Response
+from fastapi import APIRouter, File, Form, HTTPException, Request, Response, UploadFile
 from pydantic import BaseModel, Field
+
+from app.constants import EXECUTIVE_ROLES, RED_TEAM
+from app.db import vector_store
+from app.db.document_processor import extract_text_from_file, source_slug_from_filename
 from app.dependencies import limiter
-from app.logger import logger
 
-router = APIRouter(prefix="/api/knowledge", tags=["Knowledge Management"])
+router = APIRouter(prefix="/api/knowledge", tags=["knowledge"])
 
-
-# ── Valid executive roles ─────────────────────────────────────────────────────
-
-VALID_ROLES = [
-    "CEO",
-    "CTO",
-    "Product Manager",
-    "Product Designer",
-    "Growth & Marketing",
-    "Finance & Operations",
-    "Investor & Risk Advisor",
-    "all",
-]
+VALID_ROLES = [*EXECUTIVE_ROLES, RED_TEAM, "all"]
+MAX_UPLOAD_BYTES = 10 * 1024 * 1024
 
 
-# ── Request/Response schemas ──────────────────────────────────────────────────
-
-class AddDocumentsRequest(BaseModel):
-    texts: list[str] = Field(..., max_length=100) # max 100 texts at once
+class DocumentsRequest(BaseModel):
+    texts: list[str] = Field(..., min_length=1, max_length=100)
     role: str = Field(default="all", max_length=50)
-    source: str = Field(default="", max_length=100)
-    tags: list[str] = Field(default=[], max_length=20)
-    doc_type: str = Field(default="general", max_length=20)
+    tags: list[str] = Field(default_factory=list, max_length=20)
+    doc_type: str = Field(default="general", pattern="^(general|startup)$")
     startup_id: Optional[str] = Field(default=None, max_length=36)
+
+
+class AddDocumentsRequest(DocumentsRequest):
+    source: str = Field(default="", max_length=100)
 
 
 class AddDocumentsResponse(BaseModel):
@@ -59,14 +39,6 @@ class DeleteResponse(BaseModel):
     source: str
 
 
-class ReindexRequest(BaseModel):
-    texts: list[str] = Field(..., max_length=100)
-    role: str = Field(default="all", max_length=50)
-    tags: list[str] = Field(default=[], max_length=20)
-    doc_type: str = Field(default="general", max_length=20)
-    startup_id: Optional[str] = Field(default=None, max_length=36)
-
-
 class SourceSummary(BaseModel):
     source: str
     role: str
@@ -74,12 +46,16 @@ class SourceSummary(BaseModel):
     chunk_count: int
 
 
-# ── Endpoints ─────────────────────────────────────────────────────────────────
+def validate_target(role: str, doc_type: str, startup_id: Optional[str]) -> None:
+    if role not in VALID_ROLES:
+        raise HTTPException(status_code=400, detail=f"Invalid role {role!r}. Valid roles: {VALID_ROLES}")
+    if doc_type == "startup" and not startup_id:
+        raise HTTPException(status_code=400, detail="startup_id is required when doc_type='startup'")
+
 
 @router.get("/roles")
 @limiter.limit("60/minute")
 async def get_valid_roles(request: Request, response: Response):
-    """Return the list of valid executive roles for knowledge tagging."""
     response.headers["Cache-Control"] = "public, max-age=3600"
     return {"roles": VALID_ROLES}
 
@@ -87,60 +63,15 @@ async def get_valid_roles(request: Request, response: Response):
 @router.get("/sources", response_model=list[SourceSummary])
 @limiter.limit("30/minute")
 async def list_sources(request: Request):
-    """List all indexed knowledge sources with their chunk counts.
-
-    Returns a sorted list (highest chunk count first) of all sources
-    currently in the knowledge_base table.
-    """
-    from app.db.vector_store import list_sources as _list_sources
-    try:
-        sources = await _list_sources()
-        return sources
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Failed to list sources: {e}")
+    return await vector_store.list_sources()
 
 
 @router.post("/add", response_model=AddDocumentsResponse)
 @limiter.limit("10/minute")
-async def add_documents(request: Request, req: AddDocumentsRequest):
-    """Add text documents to the knowledge base.
-
-    Supports chunking of long documents (default: 700 tokens / 100 overlap).
-    Each chunk is embedded with gemini-embedding-2 @ 768 dims and stored.
-
-    - **role**: Executive role to associate ("CEO", "CTO", ... or "all")
-    - **source**: A descriptive slug (e.g. "pg_essays_do_things_that_dont_scale")
-    - **tags**: Topic tags for fine-grained filtering (e.g. ["yc_essays", "startup_frameworks"])
-    - **doc_type**: "general" (frameworks/essays) or "startup" (company memory)
-    - **startup_id**: Required when doc_type="startup"
-    """
-    if req.role not in VALID_ROLES:
-        raise HTTPException(
-            status_code=400,
-            detail=f"Invalid role {req.role!r}. Valid roles: {VALID_ROLES}"
-        )
-    if req.doc_type == "startup" and not req.startup_id:
-        raise HTTPException(
-            status_code=400,
-            detail="startup_id is required when doc_type='startup'"
-        )
-    if not req.texts:
-        raise HTTPException(status_code=400, detail="texts list cannot be empty")
-
-    from app.db.vector_store import add_documents as _add_docs
-    try:
-        n = await _add_docs(
-            texts=req.texts,
-            role=req.role,
-            source=req.source,
-            tags=req.tags,
-            doc_type=req.doc_type,
-            startup_id=req.startup_id,
-            chunk=True,
-        )
-        return AddDocumentsResponse(chunks_inserted=n, source=req.source, role=req.role)
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Failed to add documents: {e}")
+async def add_documents(request: Request, payload: AddDocumentsRequest):
+    validate_target(payload.role, payload.doc_type, payload.startup_id)
+    inserted = await vector_store.add_documents(**payload.model_dump())
+    return AddDocumentsResponse(chunks_inserted=inserted, source=payload.source, role=payload.role)
 
 
 @router.post("/bulk-import", response_model=AddDocumentsResponse)
@@ -149,100 +80,52 @@ async def bulk_import(
     request: Request,
     file: UploadFile = File(...),
     role: str = Form("all"),
-    tags: str = Form(""),           # comma-separated
+    tags: str = Form(""),
     doc_type: str = Form("general"),
     startup_id: Optional[str] = Form(None),
     source_override: Optional[str] = Form(None),
 ):
-    """Upload a PDF, Markdown, or TXT file and ingest it into the knowledge base.
-
-    The file is parsed, chunked (500-1000 tokens, 100 overlap), embedded,
-    and stored with full source attribution.
-
-    **Form fields:**
-    - **file**: The file to upload (.pdf / .md / .txt)
-    - **role**: Executive role (default: "all")
-    - **tags**: Comma-separated topic tags (e.g. "yc_essays,startup_frameworks")
-    - **doc_type**: "general" or "startup"
-    - **startup_id**: Required if doc_type="startup"
-    - **source_override**: Custom source slug (default: derived from filename)
-    """
-    from app.db.document_processor import extract_text_from_file, source_slug_from_filename
-    from app.db.vector_store import add_documents as _add_docs
-
-    if role not in VALID_ROLES:
-        raise HTTPException(status_code=400, detail=f"Invalid role: {role!r}")
-    if doc_type == "startup" and not startup_id:
-        raise HTTPException(status_code=400, detail="startup_id required for doc_type='startup'")
-
-    file_bytes = await file.read()
-    if not file_bytes:
+    """Upload a PDF, Markdown or text file. `tags` is comma separated."""
+    validate_target(role, doc_type, startup_id)
+    data = await file.read(MAX_UPLOAD_BYTES + 1)
+    if not data:
         raise HTTPException(status_code=400, detail="Uploaded file is empty")
+    if len(data) > MAX_UPLOAD_BYTES:
+        raise HTTPException(status_code=413, detail="File is larger than 10 MB")
 
-    # Parse the file
+    filename = file.filename or "upload"
     try:
-        text = extract_text_from_file(file_bytes, file.filename or "upload")
+        text = extract_text_from_file(data, filename)
     except ValueError as e:
         raise HTTPException(status_code=415, detail=str(e))
     except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Failed to parse file: {e}")
-
+        raise HTTPException(status_code=422, detail=f"Could not read the file: {e}")
     if not text.strip():
-        raise HTTPException(status_code=422, detail="File parsed but contained no extractable text")
+        raise HTTPException(status_code=422, detail="The file contains no extractable text")
 
-    # Derive source slug
-    source = source_override or source_slug_from_filename(file.filename or "upload")
-    tag_list = [t.strip() for t in tags.split(",") if t.strip()] if tags else []
-
-    try:
-        n = await _add_docs(
-            texts=[text],
-            role=role,
-            source=source,
-            tags=tag_list,
-            doc_type=doc_type,
-            startup_id=startup_id,
-            chunk=True,
-        )
-        return AddDocumentsResponse(chunks_inserted=n, source=source, role=role)
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Failed to store document: {e}")
+    source = source_override or source_slug_from_filename(filename)
+    inserted = await vector_store.add_documents(
+        texts=[text],
+        role=role,
+        source=source,
+        tags=[tag.strip() for tag in tags.split(",") if tag.strip()],
+        doc_type=doc_type,
+        startup_id=startup_id,
+    )
+    return AddDocumentsResponse(chunks_inserted=inserted, source=source, role=role)
 
 
-@router.delete("/delete/{source}", response_model=DeleteResponse)
+# Startup memory sources contain slashes, hence the path converter.
+@router.delete("/delete/{source:path}", response_model=DeleteResponse)
 @limiter.limit("10/minute")
 async def delete_document(request: Request, source: str):
-    """Delete all chunks associated with a given source slug.
-
-    This permanently removes the document from the knowledge base.
-    Use /reindex to replace it with updated content.
-    """
-    from app.db.vector_store import delete_document as _delete
-    try:
-        deleted = await _delete(source)
-        return DeleteResponse(deleted=deleted, source=source)
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Failed to delete: {e}")
+    return DeleteResponse(deleted=await vector_store.delete_document(source), source=source)
 
 
-@router.post("/reindex/{source}", response_model=AddDocumentsResponse)
+@router.post("/reindex/{source:path}", response_model=AddDocumentsResponse)
 @limiter.limit("5/minute")
-async def reindex_document(request: Request, source: str, req: ReindexRequest):
-    """Delete existing chunks for a source and re-embed from new text.
-
-    Use this when you want to update a document without changing its source slug.
-    All existing embeddings are deleted and replaced.
-    """
-    from app.db.vector_store import reindex_document as _reindex
-    try:
-        n = await _reindex(
-            source=source,
-            texts=req.texts,
-            role=req.role,
-            tags=req.tags,
-            doc_type=req.doc_type,
-            startup_id=req.startup_id,
-        )
-        return AddDocumentsResponse(chunks_inserted=n, source=source, role=req.role)
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Failed to reindex: {e}")
+async def reindex_document(request: Request, source: str, payload: DocumentsRequest):
+    validate_target(payload.role, payload.doc_type, payload.startup_id)
+    options = payload.model_dump(exclude={"texts"})
+    inserted = await vector_store.reindex_document(source, payload.texts, **options)
+    return AddDocumentsResponse(chunks_inserted=inserted, source=source, role=payload.role)

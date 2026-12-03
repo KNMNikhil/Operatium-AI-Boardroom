@@ -1,316 +1,180 @@
 import json
-import asyncio
-import time
-from fastapi import APIRouter, HTTPException, WebSocket, WebSocketDisconnect, Request
-from app.db.models import MeetingCreate, FollowUpRequest
+import re
+
+from fastapi import APIRouter, HTTPException, Request, WebSocket, WebSocketDisconnect
+from langchain_core.messages import HumanMessage
+
+from app.agents import get_executive
+from app.cache import invalidate_cache
+from app.db.models import MeetingCreate
+from app.db.queries import find_by_id, latest_report, list_messages
 from app.db.supabase_client import get_supabase
-from app.orchestrator.graph import run_meeting, run_followup, generate_dynamic_report
-from app.orchestrator.state import MeetingState
 from app.dependencies import limiter
+from app.errors import ConfigurationError
 from app.logger import logger
-from app.cache import get_cached_or_fetch, invalidate_cache
+from app.orchestrator.graph import run_followup, run_meeting, set_meeting_status
+from app.orchestrator.report import get_or_create_report
+from app.tasks import run_in_background
 
 router = APIRouter(prefix="/api/meetings", tags=["meetings"])
+
+MAX_QUESTION_LENGTH = 3000
+
+
+def require_meeting(meeting_id: str) -> tuple[dict, dict]:
+    meeting = find_by_id("meetings", meeting_id)
+    if not meeting:
+        raise HTTPException(status_code=404, detail="Meeting not found")
+    startup = find_by_id("startups", meeting["startup_id"])
+    if not startup:
+        raise HTTPException(status_code=404, detail="Startup not found")
+    return meeting, startup
+
+
+async def forget_cached_startup(startup_id: str) -> None:
+    await invalidate_cache("startups:page:*")
+    await invalidate_cache(f"startup:{startup_id}:details")
+
+
+def open_meeting(startup: dict, meeting_type: str, executives: list[str]) -> dict:
+    db = get_supabase()
+    meeting = db.table("meetings").insert({
+        "startup_id": startup["id"],
+        "meeting_type": meeting_type,
+        "executives": executives,
+        "status": "pending",
+    }).execute().data[0]
+    db.table("startups").update(
+        {"meeting_count": (startup.get("meeting_count") or 0) + 1}
+    ).eq("id", startup["id"]).execute()
+    return meeting
 
 
 @router.post("", response_model=dict)
 @limiter.limit("10/minute")
 async def create_meeting(request: Request, payload: MeetingCreate):
-    """Create a meeting record and return its ID. The actual run happens over WebSocket."""
-    supabase = get_supabase()
-    logger.info("create_meeting_attempt", startup_id=payload.startup_id, meeting_type=payload.meeting_type)
-    try:
-        # Verify startup exists
-        startup = supabase.table("startups").select("*").eq("id", payload.startup_id).single().execute()
-        if not startup.data:
-            raise HTTPException(status_code=404, detail="Startup not found")
+    startup = find_by_id("startups", payload.startup_id)
+    if not startup:
+        raise HTTPException(status_code=404, detail="Startup not found")
 
-        # Create meeting
-        result = supabase.table("meetings").insert({
-            "startup_id": payload.startup_id,
-            "meeting_type": payload.meeting_type,
-            "executives": payload.executives,
-            "status": "pending",
-        }).execute()
+    if payload.updates and payload.updates.strip():
+        startup["description"] += f"\n\n[UPDATES SINCE LAST MEETING]:\n{payload.updates.strip()}"
+        get_supabase().table("startups").update(
+            {"description": startup["description"]}
+        ).eq("id", startup["id"]).execute()
 
-        meeting = result.data[0]
-
-        # Increment startup meeting count
-        supabase.table("startups").update({
-            "meeting_count": startup.data.get("meeting_count", 0) + 1
-        }).eq("id", payload.startup_id).execute()
-
-        await invalidate_cache(f"startup:{payload.startup_id}:details")
-
-        return meeting
-    except HTTPException:
-        raise
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+    meeting = open_meeting(startup, payload.meeting_type, payload.executives)
+    await forget_cached_startup(startup["id"])
+    return meeting
 
 
 @router.get("/{meeting_id}", response_model=dict)
 @limiter.limit("60/minute")
 async def get_meeting(request: Request, meeting_id: str):
-    supabase = get_supabase()
-    logger.info("get_meeting_details", meeting_id=meeting_id)
-    try:
-        async def fetch():
-            meeting = supabase.table("meetings").select("*").eq("id", meeting_id).single().execute()
-            messages = supabase.table("meeting_messages").select("*").eq("meeting_id", meeting_id).order("sequence_order").execute()
-            decisions = supabase.table("decisions").select("*").eq("meeting_id", meeting_id).execute()
-            return {
-                **meeting.data,
-                "messages": messages.data,
-                "decisions": decisions.data,
-            }
-        
-        cache_key = f"meeting:{meeting_id}:details"
-        return await get_cached_or_fetch(cache_key, fetch, ttl_seconds=60)
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
-
-
-@router.post("/{meeting_id}/followup", response_model=dict)
-@limiter.limit("20/minute")
-async def create_followup(request: Request, meeting_id: str, payload: FollowUpRequest):
-    supabase = get_supabase()
-    logger.info("create_followup_question", meeting_id=meeting_id)
-    try:
-        startup_id = (supabase.table("meetings").select("startup_id").eq("id", meeting_id).single().execute()).data["startup_id"]
-        supabase.table("followup_questions").insert({
-            "startup_id": startup_id,
-            "meeting_id": meeting_id,
-            "question": payload.question,
-        }).execute()
-        return {"status": "ok", "meeting_id": meeting_id}
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+    meeting, startup = require_meeting(meeting_id)
+    return {
+        **meeting,
+        "startup": startup,
+        "messages": list_messages(meeting_id),
+        "report": latest_report(meeting_id),
+    }
 
 
 @router.post("/{meeting_id}/report", response_model=dict)
-@limiter.limit("5/minute")
+@limiter.limit("10/minute")
 async def generate_report(request: Request, meeting_id: str):
-    logger.info("generate_report_attempt", meeting_id=meeting_id)
     try:
-        report = await generate_dynamic_report(meeting_id)
-        return {"status": "ok", "report": report}
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        report = await get_or_create_report(meeting_id)
+    except LookupError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except ValueError as e:
+        raise HTTPException(status_code=409, detail=str(e))
+    return {"status": "ok", "report": report}
 
 
 @router.post("/{meeting_id}/end", response_model=dict)
 @limiter.limit("10/minute")
 async def end_meeting(request: Request, meeting_id: str):
-    supabase = get_supabase()
-    logger.info("end_meeting_attempt", meeting_id=meeting_id)
+    meeting, _ = require_meeting(meeting_id)
+    set_meeting_status(meeting_id, "completed")
+    await forget_cached_startup(meeting["startup_id"])
+    return {"status": "ok"}
+
+
+def parse_pivot(text: str, startup: dict) -> tuple[str, str]:
+    match = re.search(r"\{.*\}", text, re.DOTALL)
     try:
-        from datetime import datetime
-        import asyncio
-        supabase.table("meetings").update({
-            "status": "completed",
-            "completed_at": datetime.utcnow().isoformat(),
-        }).eq("id", meeting_id).execute()
-        
-        # Optionally generate report in the background
-        asyncio.create_task(generate_dynamic_report(meeting_id))
-        
-        await invalidate_cache(f"meeting:{meeting_id}:details")
-        return {"status": "ok"}
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=str(e))
+        data = json.loads(match.group(0)) if match else {}
+    except json.JSONDecodeError:
+        data = {}
+    name = str(data.get("name") or f"{startup['name']} (Pivoted)")
+    description = str(data.get("description") or text).strip()
+    if len(description) < 10:
+        raise HTTPException(status_code=502, detail="The board could not come up with a pivot. Please try again.")
+    return name[:100], description[:10000]
+
 
 @router.post("/{meeting_id}/pivot", response_model=dict)
 @limiter.limit("5/minute")
 async def pivot_meeting(request: Request, meeting_id: str):
-    supabase = get_supabase()
-    logger.info("pivot_meeting_attempt", meeting_id=meeting_id)
-    try:
-        meeting = supabase.table("meetings").select("startup_id").eq("id", meeting_id).single().execute()
-        startup_id = meeting.data["startup_id"]
-        startup = supabase.table("startups").select("*").eq("id", startup_id).single().execute().data
-        
-        prompt = f"""We need to PIVOT this startup idea because it scored poorly in the boardroom.
+    """Rework a weak idea into an adjacent one and open a fresh meeting for it."""
+    meeting, startup = require_meeting(meeting_id)
+    prompt = f"""We need to PIVOT this startup idea because it scored poorly in the boardroom.
 Startup Name: {startup['name']}
 Industry: {startup['industry']}
 Original Description: {startup['description']}
 
-The board found major flaws in this idea. You must mutate this idea into a highly profitable, realistic adjacent market. 
-Change the core offering to solve the root problem but in a vastly better way.
-Respond ONLY with a JSON object containing the new name and new description.
-Format: {{"name": "New Name", "description": "New highly detailed description."}}"""
+Turn it into a profitable, realistic adjacent business that solves the root problem in a much better way.
+Respond ONLY with a JSON object in this format: {{"name": "New Name", "description": "New detailed description."}}"""
 
-        from app.agents import get_executive
-        ceo = get_executive("CEO")
-        from langchain_core.messages import HumanMessage
-        resp = await ceo.llm.ainvoke([HumanMessage(content=prompt)])
-        content = resp.content
-        
-        import json
-        import re
-        match = re.search(r'\{.*\}', content, re.DOTALL)
-        if match:
-            try:
-                data = json.loads(match.group(0))
-            except:
-                data = {"name": startup["name"] + " (Pivoted)", "description": "Pivoted idea: " + content[:200]}
-        else:
-            data = {"name": startup["name"] + " (Pivoted)", "description": "Pivoted idea..."}
-            
-        new_startup = supabase.table("startups").insert({
-            "name": data["name"],
-            "description": data["description"],
-            "industry": startup["industry"],
-            "executives": startup["executives"],
-        }).execute().data[0]
-        
-        return {
-            "status": "ok", 
-            "startup_id": new_startup["id"], 
-            "name": new_startup["name"], 
-            "description": new_startup["description"]
-        }
-    except Exception as e:
-        logger.error("pivot_failed", error=str(e))
-        raise HTTPException(status_code=500, detail=str(e))
+    response = await get_executive("CEO").llm.ainvoke([HumanMessage(content=prompt)])
+    name, description = parse_pivot(response.content, startup)
+
+    pivoted = get_supabase().table("startups").insert({
+        "name": name,
+        "description": description,
+        "industry": startup["industry"],
+        "executives": meeting["executives"],
+    }).execute().data[0]
+    new_meeting = open_meeting(pivoted, meeting["meeting_type"], meeting["executives"])
+    await forget_cached_startup(pivoted["id"])
+    return {"status": "ok", "startup_id": pivoted["id"], "meeting_id": new_meeting["id"], "name": name}
 
 
 @router.websocket("/ws/{meeting_id}")
 async def meeting_websocket(websocket: WebSocket, meeting_id: str):
-    """
-    WebSocket endpoint for live meeting streaming without ARQ/Redis.
+    """Stream one exchange: either the meeting itself or the answer to a follow-up.
+
+    The client sends {} to start or resume, or {"followup_question": "..."}.
     """
     await websocket.accept()
-    supabase = get_supabase()
-
     try:
-        init_data = await websocket.receive_json()
+        request = await websocket.receive_json()
+        meeting, startup = require_meeting(meeting_id)
+        question = str(request.get("followup_question") or "").strip()[:MAX_QUESTION_LENGTH]
 
-        startup_id = init_data.get("startup_id")
-        startup_name = init_data.get("startup_name", "")
-        startup_description = init_data.get("startup_description", "")
-        industry = init_data.get("industry", "")
-        executives = init_data.get("executives", [])
-        followup_question = init_data.get("followup_question")
-        trigger_executive_questions = init_data.get("trigger_executive_questions", False)
+        if question:
+            await run_followup(meeting, startup, question, websocket.send_json)
+        elif meeting["status"] != "completed":
+            await run_meeting(meeting, startup, websocket.send_json)
+            await forget_cached_startup(startup["id"])
+            # Prepared ahead of time so the report opens quickly.
+            run_in_background(get_or_create_report(meeting_id), name="draft_report")
 
-        if not startup_id or not executives:
-            await websocket.send_json({"type": "error", "data": "Missing startup_id or executives"})
-            await websocket.close()
-            return
-
-        # Restore timeline
-        existing_messages = supabase.table("meeting_messages").select("*").eq("meeting_id", meeting_id).order("sequence_order").execute()
-        if existing_messages.data and not followup_question and not trigger_executive_questions:
-            for msg in existing_messages.data:
-                await websocket.send_json({"type": "speaking", "executive": msg["executive_role"], "stage": msg["stage"]})
-                await websocket.send_json({"type": "token", "executive": msg["executive_role"], "stage": msg["stage"], "token": msg["content"]})
-                await websocket.send_json({"type": "message_complete", "executive": msg["executive_role"], "stage": msg["stage"]})
-
-        async def on_stream(stage: str, executive: str, token: str):
-            if token == "__done__":
-                await websocket.send_json({"type": "message_complete", "executive": executive, "stage": stage})
-            elif token == "__speaking__":
-                await websocket.send_json({"type": "speaking", "executive": executive, "stage": stage})
-            elif token == "__stage_change__":
-                await websocket.send_json({"type": "stage_change", "executive": executive, "stage": stage})
-            else:
-                await websocket.send_json({"type": "token", "executive": executive, "stage": stage, "token": token})
-
-        if followup_question:
-            try:
-                supabase.table("meeting_messages").insert({
-                    "meeting_id": meeting_id,
-                    "executive_role": "Founder",
-                    "content": followup_question,
-                    "message_type": "question",
-                    "stage": "followup",
-                    "sequence_order": int(time.time() * 1000),
-                }).execute()
-            except Exception as e:
-                logger.error("ws_db_save_founder_question_failed", error=str(e))
-
-            messages = supabase.table("meeting_messages").select("executive_role, content, stage").eq("meeting_id", meeting_id).order("sequence_order").limit(20).execute()
-            history = "\n".join([f"[{m['stage'].upper()}] {m['executive_role']}: {m['content'][:200]}..." for m in (messages.data or [])])
-            
-            # Execute Followup
-            meeting_data = supabase.table("meetings").select("meeting_type").eq("id", meeting_id).single().execute()
-            meeting_type = meeting_data.data.get("meeting_type", "full_board") if meeting_data.data else "full_board"
-
-            await run_followup(
-                startup_name=startup_name,
-                startup_id=startup_id,
-                meeting_id=meeting_id,
-                question=followup_question,
-                executives=executives,
-                meeting_history=history,
-                on_stream=on_stream,
-                meeting_type=meeting_type
-            )
-            # Signal Done
-            await websocket.send_json({"type": "message_complete", "executive": "Followup Done", "stage": "followup"})
-
-        elif trigger_executive_questions:
-            pass
-        else:
-            meeting_data = supabase.table("meetings").select("status, meeting_type").eq("id", meeting_id).single().execute()
-            meeting_type = meeting_data.data.get("meeting_type", "full_board") if meeting_data.data else "full_board"
-            status = meeting_data.data.get("status", "pending") if meeting_data.data else "pending"
-
-            if status == "completed":
-                # Meeting is already done. We restored timeline above.
-                # Signal completion so UI jumps to QA phase immediately.
-                await websocket.send_json({"type": "meeting_complete"})
-                return
-
-            state: MeetingState = {
-                "startup_id": startup_id,
-                "meeting_id": meeting_id,
-                "startup_name": startup_name,
-                "startup_description": startup_description,
-                "concept": startup_description,
-                "industry": industry,
-                "executives": executives,
-                "meeting_type": meeting_type,
-                "analyses": {},
-                "debate_responses": {},
-                "decisions": [],
-                "current_stage": "analysis",
-                "report": {},
-                "error": None,
-                "existing_messages": existing_messages.data if existing_messages.data else []
-            }
-            
-            # Run the meeting synchronously on the async loop, feeding tokens to the socket
-            await run_meeting(state, on_stream)
-            
-            # Generate Report in the background so we don't block the UI
-            asyncio.create_task(generate_dynamic_report(meeting_id))
-
-            # Send Completion Payload instantly
-            try:
-                decisions = supabase.table("decisions").select("*").eq("meeting_id", meeting_id).execute()
-                await websocket.send_json({
-                    "type": "meeting_complete",
-                    "report": {},
-                    "decisions": decisions.data,
-                })
-            except Exception:
-                await websocket.send_json({"type": "meeting_complete"})
-            
-            await invalidate_cache(f"meeting:{meeting_id}:details")
-            await invalidate_cache(f"startup:{startup_id}:details")
-
+        await websocket.send_json({"type": "meeting_complete"})
+        await websocket.close()
     except WebSocketDisconnect:
         logger.info("ws_client_disconnected", meeting_id=meeting_id)
     except Exception as e:
-        try:
-            await websocket.send_json({"type": "error", "data": str(e)})
-        except Exception:
-            pass
         logger.error("ws_error", meeting_id=meeting_id, error=str(e), exc_info=True)
-    finally:
+        if isinstance(e, HTTPException):
+            message = e.detail
+        elif isinstance(e, ConfigurationError):
+            message = str(e)
+        else:
+            message = "The board hit a problem. Check that Ollama is running, then reload to resume."
         try:
+            await websocket.send_json({"type": "error", "data": message})
             await websocket.close()
         except Exception:
             pass

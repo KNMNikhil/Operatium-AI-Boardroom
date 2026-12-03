@@ -1,12 +1,19 @@
-from supabase import create_client, Client
-from app.config import SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY
+from typing import Optional
 
-_client: Client | None = None
+from supabase import Client, create_client
+
+from app.config import SUPABASE_SERVICE_ROLE_KEY, SUPABASE_URL
+from app.errors import ConfigurationError
+
+_client: Optional[Client] = None
+
 
 def get_supabase() -> Client:
     global _client
     if _client is None:
         if not SUPABASE_URL or not SUPABASE_SERVICE_ROLE_KEY:
-            raise ValueError("Supabase credentials not configured. Check your .env file.")
+            raise ConfigurationError(
+                "Supabase is not configured. Set SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY in backend/.env."
+            )
         _client = create_client(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY)
     return _client
