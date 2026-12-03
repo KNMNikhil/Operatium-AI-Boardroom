@@ -1,46 +1,56 @@
 # Architecture
 
-Operatium is a three-part system: a React single-page app, a FastAPI backend, and a
-LangGraph orchestrator that drives the AI executives.
+A React single-page app talks to a FastAPI backend, which runs meetings as a LangGraph graph.
 
 ```
-React (Vite) ──HTTP/WebSocket──▶ FastAPI ──▶ LangGraph meeting graph ──▶ Ollama / OpenRouter
-                                    │                │
-                                    │                └──▶ RAG retrieval (pgvector)
-                                    └──▶ Supabase (Postgres) · Redis (cache, arq queue)
+React (Vite) ──HTTP / WebSocket──▶ FastAPI ──▶ meeting graph ──▶ Ollama ──(fallback)──▶ OpenRouter
+                                     │              │
+                                     │              ├──▶ retrieval: Gemini embeddings + pgvector
+                                     │              └──▶ DuckDuckGo (Growth & Marketing)
+                                     ├──▶ Supabase (Postgres)
+                                     └──▶ Redis (optional cache)
 ```
 
-## Frontend (`frontend/`)
-- React 19 + TypeScript, bundled by Vite.
-- The "office" is a **2D animated SVG** (`src/assets/OFFICE-FINAL.svg`, rendered by
-  `src/components/AnimatedOfficeSVG.tsx`). There is no 3D scene.
-- `src/services/api.ts` wraps the REST API; meeting progress streams over a WebSocket.
-- `src/store` holds client state; `src/pages` contains the new-startup and workspace pages.
+## Frontend (`frontend/src/`)
+
+The URL carries only a meeting id. Everything shown on screen is loaded from the server, so reloading or sharing the address on the same machine opens the same meeting.
+
+| Path | Responsibility |
+| --- | --- |
+| `pages/` | Boardroom, new startup form, workspace, report |
+| `hooks/useBoardMeeting.ts` | Loads a meeting, runs it if unfinished, sends follow-ups |
+| `store/useMeetingStore.ts` | Timeline, live message, phase and report |
+| `services/` | REST client and one-socket-per-exchange WebSocket |
+| `components/AnimatedOfficeSVG.tsx` | The 2D office artwork and its animations |
+| `components/report/` | Report layout and rich text |
 
 ## Backend (`backend/app/`)
+
 | Module | Responsibility |
 | --- | --- |
-| `main.py` | FastAPI app, CORS, request logging, rate limiting, health/metrics |
-| `api/routes/startups.py` | Startup CRUD and AI industry classification |
-| `api/routes/meetings.py` | Create/resume/end meetings, follow-ups, pivot, report, WebSocket stream |
-| `api/routes/knowledge.py` | Manage RAG documents (add, bulk import, delete, reindex) |
-| `orchestrator/graph.py` | LangGraph pipeline: analysis → debate → decision → report |
-| `orchestrator/state.py` | Typed `MeetingState` shared between graph nodes |
-| `agents/` | Base executive plus one module per role (CEO, CTO, PM, ...) |
-| `db/vector_store.py` | Chunking, Gemini embeddings, pgvector search, role-aware retrieval |
-| `db/models.py` | Pydantic request/response models |
-| `cache.py` | Redis read-through cache that degrades gracefully when Redis is down |
-| `worker.py` | arq worker that runs long meetings off the request path |
+| `main.py` | App setup, CORS, request logging, error responses, health check |
+| `api/routes/` | Startups, meetings and knowledge endpoints |
+| `orchestrator/graph.py` | Analysis and debate stages, follow-ups, meeting memory |
+| `orchestrator/report.py` | Report prompt, generation and persistence |
+| `orchestrator/report_parser.py` | Turns the model's Markdown report into structured fields |
+| `agents/` | Shared executive behaviour and one prompt per role |
+| `llm.py` | Ollama with the optional OpenRouter fallback |
+| `db/queries.py` | Small shared database helpers |
+| `db/vector_store.py` | Chunking, embeddings and role-aware retrieval |
+| `cache.py` | Redis read-through cache, skipped when `REDIS_URL` is empty |
+| `tasks.py` | Keeps references to background tasks and logs their failures |
 
 ## Meeting flow
-1. The client creates a meeting; the API stores it and enqueues work (or runs inline).
-2. **Analysis** – each selected executive reads the pitch plus role-specific RAG context.
-3. **Debate** – executives respond to one another; Shark Tank, Investor Lens and Red Team
-   modes change the system prompts.
-4. **Decision** – the CEO synthesises a verdict and score.
-5. **Report** – a structured report is generated and can be exported as PDF.
-Every token is streamed to the browser over the WebSocket as it is produced.
 
-## LLM routing
-Ollama (`qwen2.5:1.5b`) is the primary engine. If it is unavailable or times out, calls
-fall back to OpenRouter. See the README for model configuration.
+1. The client creates a meeting and opens its WebSocket.
+2. **Analysis.** Each selected executive reads the pitch plus retrieved context.
+3. **Debate.** The CEO, CTO, Product Manager and Investor respond to the others, and the CEO closes.
+4. The meeting is marked completed. Meeting memory is stored and a report is drafted in the background.
+5. **Follow-ups.** The CEO answers questions using the recent history.
+6. **Report.** Asking for it returns the draft, or writes a new one if messages were added since.
+
+Every message is saved as soon as it is spoken. If the connection drops, the next run skips the executives who already spoke.
+
+## Database
+
+`backend/schema.sql` creates `startups`, `meetings`, `meeting_messages`, `decisions`, `reports` and `knowledge_base`, plus the vector search function. Row level security is enabled with no public policies, so only the server's `service_role` key can read or write.
