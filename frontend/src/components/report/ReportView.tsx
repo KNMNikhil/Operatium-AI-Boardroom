@@ -70,9 +70,9 @@ export function ReportView({ report, meeting, startupName, backLabel, onBack, on
     <motion.main
       initial={{ opacity: 0, y: 30 }}
       animate={{ opacity: 1, y: 0 }}
-      className="paper h-screen overflow-y-auto p-4 sm:p-8 print:h-auto print:overflow-visible"
+      className="paper h-screen overflow-y-auto p-4 sm:p-8 print:h-auto print:transform-none! print:overflow-visible print:p-0 print:opacity-100!"
     >
-      <div className="mx-auto max-w-6xl space-y-8 pb-16">
+      <div className="mx-auto max-w-6xl space-y-8 pb-16 print:pr-2 print:pb-0">
         <button onClick={onBack} className="btn bg-white print:hidden">
           ← {backLabel}
         </button>

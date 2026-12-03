@@ -26,9 +26,6 @@ const loadArtwork = () =>
         .replace(/<title>.*?<\/title>/gi, ''),
     ));
 
-const escapeMarkup = (text: string) =>
-  text.replace(/[&<>"']/g, (char) => `&#${char.charCodeAt(0)};`);
-
 const deskFor = (id: string) => {
   const upper = id.toUpperCase();
   return DESKS.find((desk) => upper.includes(desk.match) && !(desk.exclude && upper.includes(desk.exclude)));
@@ -36,22 +33,17 @@ const deskFor = (id: string) => {
 
 export function AnimatedOfficeSVG() {
   const container = useRef<HTMLDivElement>(null);
-  const startupName = useMeetingStore((state) => state.details?.startup.name);
+  const hasIdea = useMeetingStore((state) => state.details !== null);
   const speaker = useMeetingStore((state) => state.live?.executive);
   const [indicator, setIndicator] = useState<{ role: string; x: number; y: number } | null>(null);
   const [tooltip, setTooltip] = useState<{ role: string; x: number; y: number } | null>(null);
-
-  const [baseSvg, setBaseSvg] = useState('');
+  const [svg, setSvg] = useState('');
 
   useEffect(() => {
-    loadArtwork().then(setBaseSvg);
+    loadArtwork().then(setSvg);
   }, []);
 
-  // The name is user input going into raw markup, so it must be escaped.
-  const markup = useMemo(
-    () => ({ __html: baseSvg.replace(/APP-NAME/g, () => escapeMarkup(startupName ?? 'YOUR APP')) }),
-    [baseSvg, startupName],
-  );
+  const markup = useMemo(() => ({ __html: svg }), [svg]);
 
   useEffect(() => {
     if (!speaker) return;
@@ -68,7 +60,7 @@ export function AnimatedOfficeSVG() {
       clearTimeout(timer);
       window.removeEventListener('resize', place);
     };
-  }, [speaker, baseSvg]);
+  }, [speaker, svg]);
 
   const handleMouseMove = (event: MouseEvent) => {
     let element: Element | null = event.target as Element;
@@ -87,7 +79,7 @@ export function AnimatedOfficeSVG() {
     <>
       <div
         ref={container}
-        className={`animated-office-container ${startupName ? 'idea-building' : ''}`}
+        className={`animated-office-container ${hasIdea ? 'idea-building' : ''}`}
         onMouseMove={handleMouseMove}
         onMouseLeave={() => setTooltip(null)}
         dangerouslySetInnerHTML={markup}
