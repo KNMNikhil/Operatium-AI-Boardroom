@@ -1,16 +1,12 @@
-FROM node:20-alpine
+FROM node:22-alpine
 
 WORKDIR /app
 
-# Install dependencies
-COPY package.json package-lock.json* ./
-RUN npm install
+COPY package.json package-lock.json ./
+RUN npm ci
 
-# Copy source
 COPY . .
 
-# Expose port
 EXPOSE 5173
 
-# Command to run
 CMD ["npm", "run", "dev", "--", "--host", "0.0.0.0"]

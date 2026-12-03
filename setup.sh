@@ -1,37 +1,26 @@
 #!/bin/bash
+set -e
 
-echo "==================================================="
-echo "            Operatium Setup Script"
-echo "==================================================="
-
-echo "[1/4] Checking for Ollama..."
-if ! command -v ollama &> /dev/null
-then
-    echo "[ERROR] Ollama could not be found."
-    echo "Please install Ollama from https://ollama.com and ensure it is running."
+if ! command -v ollama >/dev/null; then
+    echo "Ollama not found. Install it from https://ollama.com and make sure it is running."
     exit 1
 fi
 
-echo "[2/4] Pulling qwen2.5:1.5b model (this may take a few minutes)..."
+echo "Pulling the qwen2.5:1.5b model..."
 ollama pull qwen2.5:1.5b
 
-echo "[3/4] Setting up Python Backend..."
+echo "Setting up the backend..."
 cd backend
-if [ ! -d "venv" ]; then
-    python3 -m venv venv
-fi
+[ -d venv ] || python3 -m venv venv
 source venv/bin/activate
 pip install -r requirements.txt
+[ -f .env ] || cp .env.example .env
 cd ..
 
-echo "[4/4] Setting up Node Frontend..."
-cd frontend
-npm install
-cd ..
+echo "Setting up the frontend..."
+(cd frontend && npm install)
 
-echo "==================================================="
-echo "Setup complete!"
-echo "To run the app, you can either:"
-echo "1. Run 'docker-compose up' (if you have Docker)"
-echo "2. Start manually: Run 'npm run dev' in frontend and 'uvicorn app.main:app --reload' in backend"
-echo "==================================================="
+echo
+echo "Done. Add your Supabase keys to backend/.env, run backend/schema.sql in Supabase, then:"
+echo "  cd backend && source venv/bin/activate && uvicorn app.main:app --reload"
+echo "  cd frontend && npm run dev"
